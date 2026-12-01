@@ -6,7 +6,7 @@ import { serverEnv } from "@/lib/env";
 import { dismissAlertAction, disconnectSourceAction } from "@/app/actions/sources";
 import { SyncNowButton } from "@/components/sync-button";
 import { Button } from "@/components/ui/button";
-import { formatDateInIst } from "@/lib/dates";
+import { formatDateInIst, formatDateTimeInIst } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import type { Source } from "@/lib/types";
 
@@ -93,7 +93,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
                       <>
                         Read-only ·{" "}
                         {source?.lastSyncedAt
-                          ? `last synced ${formatDateInIst(source.lastSyncedAt.toDate())}`
+                          ? `last synced ${formatDateTimeInIst(source.lastSyncedAt.toDate())}`
                           : "not synced yet"}
                         {backfill && !backfill.done
                           ? ` · backfill ${backfill.messagesSeen} messages so far`
@@ -155,8 +155,8 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
       <section className="space-y-2 rounded-[var(--radius)] border bg-card p-4">
         <h2 className="text-sm font-medium">Scheduled sync</h2>
         <p className="text-xs text-muted-foreground">
-          Cloud Scheduler calls this every 15 minutes with{" "}
-          <code>Authorization: Bearer $CRON_SECRET</code>.
+          Vercel runs this once a day (<code>vercel.json</code>) with{" "}
+          <code>Authorization: Bearer $CRON_SECRET</code>, sent automatically from the project env.
         </p>
         <p className="break-all text-xs">
           <code>{origin}/api/cron/sync</code>
@@ -227,7 +227,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
                 {runs.map((run) => (
                   <tr key={run.id} className="border-b last:border-0">
                     <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                      {formatDateInIst(run.startedAt.toDate())}
+                      {formatDateTimeInIst(run.startedAt.toDate())}
                     </td>
                     <td className="px-3 py-2">
                       {run.sourceId ?? run.kind}

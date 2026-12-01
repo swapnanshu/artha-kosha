@@ -46,6 +46,25 @@ export function formatDateInIst(date: Date): string {
   return dayMonthFormatter.format(date);
 }
 
+const dateTimeFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: IST,
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  hourCycle: "h23",
+});
+
+/**
+ * '26 Nov 2026, 14:05' in IST. A run or a sync only carries a day otherwise, and
+ * "synced on 26 Nov" cannot say whether the 02:00 tick happened.
+ */
+export function formatDateTimeInIst(date: Date): string {
+  return dateTimeFormatter.format(date);
+}
+
 /**
  * `datetime-local` sends wall-clock text with no zone. The owner types IST, so
  * the server reads it as IST and stores a real instant.

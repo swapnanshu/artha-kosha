@@ -52,9 +52,11 @@ Recovery is a reconnect, not a repair:
 Previously ingested alerts and rows are untouched — losing the token stops
 future syncs, it does not erase the ledger.
 
-**`CRON_SECRET`** is only checked by `/api/cron/sync` and `/api/cron/reparse`,
-so the Cloud Scheduler job must be told the new value (read it from the file, so
-the secret is never pasted into a shell history or a chat):
+**`CRON_SECRET`** is only checked by `/api/cron/sync` and `/api/cron/reparse`.
+Vercel Cron reads the value from the project env on each invocation, so a
+rotation only needs a redeploy. If you also run the optional Cloud Scheduler job
+from §6, update its header too (read the value from the file, so the secret never
+reaches shell history or a chat):
 
 ```bash
 CRON=$(sed -n 's/^CRON_SECRET=//p' .env.local | tr -d '"')
@@ -209,16 +211,36 @@ touches a third party. It cannot be on the Play Store (Google forbids
 
 ## 6. Scheduled Gmail sync (₹0)
 
-Vercel Hobby allows one daily cron; the plan calls for 15-minute sync, which is
-free on Cloud Scheduler (3 jobs free per billing account):
+`vercel.json` declares the scheduler, so nothing has to be created by hand:
+
+```json
+{ "crons": [{ "path": "/api/cron/sync", "schedule": "0 2 * * *" }] }
+```
+
+Vercel sends `Authorization: Bearer $CRON_SECRET` from the project env on every
+invocation, the same header `/api/cron/sync` already checks, so the route needs
+no special case for it.
+
+**The schedule is once a day because a Hobby project rejects anything more
+frequent: a `*/15` expression fails the deployment itself.** On Pro, change the
+expression to `*/15 * * * *` and new mail lands within the quarter hour. Without
+an upgrade the alternative is Cloud Scheduler (3 free jobs per billing account)
+pointed at the same URL:
 
 ```bash
 gcloud scheduler jobs create http artha-kosha-sync \
   --project smartcar-17fdf --location us-central1 \
   --schedule "*/15 * * * *" --time-zone "Asia/Kolkata" \
-  --uri "https://<your-project>.vercel.app/api/cron/sync" \
+  --uri "https://arthakosha.vercel.app/api/cron/sync" \
   --http-method GET \
   --headers "Authorization=Bearer <CRON_SECRET>"
+```
+
+Run one tick by hand at any time:
+
+```bash
+CRON=$(sed -n 's/^CRON_SECRET=//p' .env.local | tr -d '"')
+curl -s -H "Authorization: Bearer $CRON" https://arthakosha.vercel.app/api/cron/sync
 ```
 
 `/api/cron/sync` also advances the 12-month Gmail backfill one page per call, so
