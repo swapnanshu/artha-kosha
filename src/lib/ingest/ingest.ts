@@ -7,6 +7,7 @@ import { yearMonthInIst } from "@/lib/dates";
 import { merchantRuleKey, merchantTokens, normalizeMerchant } from "@/lib/merchant";
 import { alertDocId, type Account, type AccountKind, type Category, type Direction, type MerchantRule, type PaymentMode, type RawAlert, type Source, type Txn } from "@/lib/types";
 import { parseAlert, senderTemplate, type ParsedAlert } from "@/lib/ingest/parse";
+import { dedupeIdsFor, sameDedupeEvent, type DedupeDoc } from "@/lib/dedupe";
 
 export const CARD_BILL_CATEGORY = "card-bill";
 export const SELF_TRANSFER_CATEGORY = "self-transfer";
@@ -177,53 +178,6 @@ export function resolveCategory(parsed: ParsedAlert, ctx: IngestContext): Catego
   return { categoryId: null, source: "default" };
 }
 
-function dayIndex(date: Date): number {
-  return Math.floor(date.getTime() / 86_400_000);
-}
-
-/** First meaningful merchant word, short enough for a document id. */
-function dedupeToken(merchantNorm: string | null): string | null {
-  const token = merchantNorm?.split(" ").find((word) => word.length >= 3);
-  return token ? token.slice(0, 24) : null;
-}
-
-/**
- * A key is written for every known/unknown combination of merchant word and
- * last-4, so two different merchants with the same amount on the same day can
- * never overwrite each other's key and cross-match later.
- */
-function dedupeId(
-  amountPaise: number,
-  direction: Direction,
-  day: number,
-  token: string | null,
-  last4: string | null,
-): string {
-  return `amt-${amountPaise}-${direction}-${day}-${token ?? "none"}-${last4 ?? "none"}`;
-}
-
-interface DedupeDoc {
-  txnId: string;
-  amountPaise: number;
-  direction: Direction;
-  last4: string | null;
-  merchantNorm: string | null;
-}
-
-/** Both last-4 values known and different: not the same event. */
-function sameEvent(existing: DedupeDoc, candidate: DedupeDoc): boolean {
-  if (existing.amountPaise !== candidate.amountPaise) return false;
-  if (existing.direction !== candidate.direction) return false;
-  if (existing.last4 && candidate.last4 && existing.last4 !== candidate.last4) return false;
-
-  if (existing.merchantNorm && candidate.merchantNorm) {
-    const a = new Set(existing.merchantNorm.split(" "));
-    const b = candidate.merchantNorm.split(" ");
-    if (!b.some((token) => token.length >= 3 && a.has(token))) return false;
-  }
-  return true;
-}
-
 function serverNow(): Timestamp {
   return FieldValue.serverTimestamp() as unknown as Timestamp;
 }
@@ -237,13 +191,62 @@ function alertCandidate(parsed: ParsedAlert) {
   };
 }
 
+/** The alert fields that are a pure function of the parse. */
+function parsedFields(parsed: ParsedAlert): Partial<RawAlert> {
+  return {
+    parseStatus: parsed.parseStatus,
+    confidence: parsed.confidence,
+    templateId: parsed.templateId,
+    templateVersion: parsed.templateVersion,
+    candidate: alertCandidate(parsed),
+  };
+}
+
+function sameCandidate(a: RawAlert["candidate"], b: RawAlert["candidate"]): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.amountPaise === b.amountPaise &&
+    a.direction === b.direction &&
+    (a.merchantRaw ?? null) === (b.merchantRaw ?? null) &&
+    (a.last4 ?? null) === (b.last4 ?? null)
+  );
+}
+
+/**
+ * A shared UTR/RRN names the payment itself, so it identifies the row even
+ * when the two channels disagree on the amount (a card fee) or arrive a day
+ * apart. Index 7 (`referenceId`, `direction`) serves this query.
+ */
+async function findReferenceMatch(referenceId: string, direction: Direction): Promise<string | null> {
+  const snapshot = await collections
+    .txn()
+    .where("referenceId", "==", referenceId)
+    .where("direction", "==", direction)
+    .limit(2)
+    .get();
+  const live = snapshot.docs.find((doc) => !(doc.data() as Txn).deletedAt);
+  return live?.id ?? null;
+}
+
+export interface IngestOptions {
+  /**
+   * A reparse owns the alert document it is re-reading: an alert that already
+   * exists is refreshed instead of being reported as a duplicate.
+   */
+  existingAlert?: boolean;
+}
+
 /**
  * One alert becomes one ledger row, or joins the row the other channel already
  * created. The whole decision runs in a transaction keyed by a deterministic
  * dedupe document, so a Gmail sync and an SMS arriving together cannot produce
  * two rows for one payment.
  */
-export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promise<IngestResult> {
+export async function ingestAlert(
+  input: IngestInput,
+  ctx: IngestContext,
+  options: IngestOptions = {},
+): Promise<IngestResult> {
   const db = adminDb();
   const alertId = alertDocId(input.sourceId, input.externalId);
   const alertRef = collections.rawAlerts().doc(alertId);
@@ -259,6 +262,7 @@ export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promi
     sourceId: input.sourceId,
     externalId: input.externalId,
     from: input.from,
+    subject: input.subject,
     receivedAt: Timestamp.fromDate(input.receivedAt),
     body: input.body.slice(0, 4096),
     parseStatus: parsed.parseStatus,
@@ -275,10 +279,18 @@ export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promi
     await alertRef.create(rawAlert);
   } catch (error) {
     const code = (error as { code?: number | string }).code;
-    if (code === 6 || code === "6" || code === "already-exists") {
+    if (code !== 6 && code !== "6" && code !== "already-exists") throw error;
+    if (!options.existingAlert) return { outcome: "duplicate", txnId: null };
+
+    // A reparse re-reads an alert it already owns. A human decision, or a row
+    // the alert has already paid for, is never ingested a second time.
+    const stored = (await alertRef.get()).data() as RawAlert | undefined;
+    if (!stored || stored.txnId) {
+      return { outcome: "duplicate", txnId: stored?.txnId ?? null };
+    }
+    if (stored.parseStatus === "manual" || stored.parseStatus === "ignored") {
       return { outcome: "duplicate", txnId: null };
     }
-    throw error;
   }
 
   if (parsed.parseStatus === "ignored") return { outcome: "ignored", txnId: null };
@@ -300,17 +312,11 @@ export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promi
     merchantNorm,
   };
 
-  const day = dayIndex(occurredAt);
-  const token = dedupeToken(merchantNorm);
-  const lookupIds = [
-    ...new Set(
-      [day - 1, day, day + 1].flatMap((d) =>
-        [token, null].flatMap((t) =>
-          [parsed.last4, null].map((l) => dedupeId(parsed.amountPaise!, parsed.direction!, d, t, l)),
-        ),
-      ),
-    ),
-  ];
+  const lookupIds = dedupeIdsFor(parsed.amountPaise!, parsed.direction!, occurredAt, merchantNorm, parsed.last4);
+
+  const referenceMatch = parsed.referenceId
+    ? await findReferenceMatch(parsed.referenceId, parsed.direction!)
+    : null;
 
   const actor = `ingest:${input.kind}`;
   const newRef = collections.txn().doc();
@@ -319,20 +325,40 @@ export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promi
     const dedupeRefs = lookupIds.map((id) => collections.dedupeKeys().doc(id));
     const dedupeDocs = await transaction.getAll(...dedupeRefs);
 
-    let matchId: string | null = null;
+    const softMatches: string[] = [];
     for (const snapshot of dedupeDocs) {
       if (!snapshot.exists) continue;
       const data = snapshot.data() as DedupeDoc | undefined;
-      if (data && sameEvent(data, candidateDoc)) {
-        matchId = data.txnId;
-        break;
+      if (data?.txnId && sameDedupeEvent(data, candidateDoc) && !softMatches.includes(data.txnId)) {
+        softMatches.push(data.txnId);
       }
     }
 
+    // A hard reference match is considered first, then the soft amount/time
+    // candidates, and every candidate is re-read inside the transaction so a
+    // decision is never based on a stale row.
+    const candidateIds = [...new Set(referenceMatch ? [referenceMatch, ...softMatches] : softMatches)];
+    const matchedSnaps =
+      candidateIds.length > 0
+        ? await transaction.getAll(...candidateIds.map((id) => collections.txn().doc(id)))
+        : [];
+
+    let matchId: string | null = null;
+    let before: Txn | null = null;
+    for (const snapshot of matchedSnaps) {
+      const row = snapshot.data() as Txn | undefined;
+      if (!snapshot.exists || !row || row.deletedAt) continue;
+      // Two different hard references are two different payments, however
+      // close together and whatever the amount says.
+      if (row.referenceId && parsed.referenceId && row.referenceId !== parsed.referenceId) continue;
+      matchId = snapshot.id;
+      before = row;
+      break;
+    }
+
     if (matchId) {
-      const matchedRef = collections.txn().doc(matchId);
-      const matched = await transaction.get(matchedRef);
-      const before = matched.data() as Txn | undefined;
+      const mergedInto = matchId;
+      const matchedRef = collections.txn().doc(mergedInto);
 
       if (before && !before.deletedAt) {
         const after: Txn = {
@@ -376,10 +402,20 @@ export async function ingestAlert(input: IngestInput, ctx: IngestContext): Promi
         );
         transaction.set(
           alertRef,
-          { txnId: matchId, parseStatus: parsed.parseStatus } as unknown as RawAlert,
+          { txnId: mergedInto, parseStatus: parsed.parseStatus } as unknown as RawAlert,
           { merge: true },
         );
-        return { outcome: "merged" as IngestOutcome, txnId: matchId };
+
+        // The merged row takes over this alert's key slots, so a later copy of
+        // the same payment lands on it instead of opening a second row. A key
+        // that already belongs to a different row is left untouched.
+        dedupeRefs.forEach((ref, index) => {
+          const data = dedupeDocs[index]?.data() as DedupeDoc | undefined;
+          if (data?.txnId && data.txnId !== mergedInto) return;
+          transaction.set(ref, { ...candidateDoc, txnId: mergedInto });
+        });
+
+        return { outcome: "merged" as IngestOutcome, txnId: mergedInto };
       }
     }
 
@@ -573,4 +609,70 @@ export async function ensureSmsSource(): Promise<Source> {
   };
   await ref.set(source, { merge: true });
   return source;
+}
+
+export interface ReparseSummary {
+  scanned: number;
+  changed: number;
+  created: number;
+  failed: number;
+}
+
+/**
+ * Replays the stored alert bodies through the current parser. Only messages the
+ * owner has not decided on and that carry no ledger row are touched, so a
+ * reparse can add money to the ledger but never rewrite a posted row.
+ */
+export async function reparseAlerts(limit = 100): Promise<ReparseSummary> {
+  const summary: ReparseSummary = { scanned: 0, changed: 0, created: 0, failed: 0 };
+  const ctx = await loadIngestContext();
+
+  const snapshot = await collections
+    .rawAlerts()
+    .where("parseStatus", "in", ["parsed_incomplete", "unparsed"])
+    .orderBy("receivedAt", "asc")
+    .limit(limit)
+    .get();
+
+  for (const doc of snapshot.docs) {
+    summary.scanned += 1;
+    const alert = doc.data();
+    const receivedAt = alert.receivedAt.toDate();
+    const parsed = parseAlert({
+      from: alert.from,
+      subject: alert.subject ?? null,
+      body: alert.body,
+      receivedAt,
+    });
+
+    const unchanged =
+      parsed.parseStatus === alert.parseStatus &&
+      parsed.templateVersion === (alert.templateVersion ?? 0) &&
+      sameCandidate(alertCandidate(parsed), alert.candidate);
+    if (unchanged) continue;
+
+    try {
+      const result = await ingestAlert(
+        {
+          sourceId: alert.sourceId,
+          kind: alert.sourceId === SMS_SOURCE_ID ? "sms" : "gmail",
+          externalId: alert.externalId,
+          from: alert.from,
+          subject: alert.subject ?? null,
+          body: alert.body,
+          receivedAt,
+        },
+        ctx,
+        { existingAlert: true },
+      );
+      await doc.ref.set(parsedFields(parsed), { merge: true });
+      summary.changed += 1;
+      if (result.outcome === "created") summary.created += 1;
+    } catch (error) {
+      summary.failed += 1;
+      console.error(`[reparse] alert ${doc.id} failed`, error);
+    }
+  }
+
+  return summary;
 }

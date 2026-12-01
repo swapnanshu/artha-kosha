@@ -164,6 +164,11 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
                         split {row.splits.length}
                       </span>
                     ) : null}
+                    {row.alertCount > 1 ? (
+                      <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        {row.alertCount} sources
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-4 py-2.5">{label}</td>
                   <td className="px-4 py-2.5 text-muted-foreground">

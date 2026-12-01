@@ -225,14 +225,18 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // UPI/IMPS/P2M/<ref>/MERCHANT style tokens used by several bank templates.
   /\b(?:upi|imps|neft|p2m|p2a)\/[^/\s]*\/[^/\s]*\/([A-Za-z0-9 .&_-]{3,40})/i,
   // Labelled fields from tabular templates, e.g. SBI's "Terminal Owner Name".
-  /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\- ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
+  /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
   // A VPA handle is the most reliable merchant identity when present.
   VPA,
+  // One slash, not three: AU writes "spent on your AU Credit Card xx7774 at
+  // UPI/FEELING COMPUTERS", which the three-segment pattern above never sees.
+  /\b(?:at|to|from)\s+(?:upi|imps|neft|p2m|p2a)\/([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:on|via|using|ref|for|dt\.?|dated|successful|success|has been)\b|[.,;\n]|$)/i,
   // Bare "merchant" is prose ("merchant credit refund of INR 1330"); only the
-  // labelled form and real prepositional phrases name a payee.
-  /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been)\b|[.,;\n]|$)/i,
-  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|using|ref|from|for)\b|[.,;\n]|$)/i,
-  /\bfrom\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|using|ref|for)\b|[.,;\n]|$)/i,
+  // labelled form and real prepositional phrases name a payee. `*` is part of
+  // the payee on card alerts ("at PAY*BLINKIT", "from PAY*ZOMATO").
+  /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been)\b|[.,;\n]|$)/i,
+  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|from|for)\b|[.,;\n]|$)/i,
+  /\bfrom\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|for)\b|[.,;\n]|$)/i,
 ];
 
 /**
@@ -244,11 +248,11 @@ const TRANSACTION_VERB =
   /\b(?:debited|credited|spent|withdrawn|refund(?:ed)?|reversed|reversal|has\s+(?:a\s+)?(?:debit|credit)|has\s+been\s+(?:debited|credited)|transaction\s+of|payment\s+of)\b/i;
 
 const JUNK_MERCHANT =
-  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\./i;
+  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b/i;
 
 /** A candidate that opens with a function word came from prose, not a payee. */
 const PROSE_START =
-  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location)\b/i;
+  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary)\b/i;
 
 const MERCHANT_STOP = new Set([
   "rs",
@@ -411,12 +415,15 @@ export function parseAlert(alert: AlertText): ParsedAlert {
 
   // Money-shaped prose without an account, a reference or a transaction verb is
   // a promotion, not a payment: it goes to the review queue, never the ledger.
+  // A missing merchant never blocks the row: an amount, a direction and an
+  // anchor are what make a movement real. The row lands with no category and
+  // shows as Uncategorised, which is what the plan asks for; the old rule made
+  // it `parsed_incomplete` and wrote nothing, hiding real spends such as SBI's
+  // "has a debit by NACH of Rs 56,259.00".
   let parseStatus: ParseStatus = isNonTransactionalNoise(text)
     ? "ignored"
     : transactional
-      ? merchantRaw !== null
-        ? "parsed"
-        : "parsed_incomplete"
+      ? "parsed"
       : OTP.test(text) || PROMO.test(text)
         ? "ignored"
         : amountPaise !== null && direction === null

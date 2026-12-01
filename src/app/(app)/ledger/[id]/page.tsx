@@ -3,11 +3,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { collections } from "@/lib/firestore/collections";
 import { getTxn } from "@/lib/firestore/txnWrite";
-import { deleteTxnAction } from "@/app/actions/txn";
+import { deleteTxnAction, unmergeAlertAction } from "@/app/actions/txn";
 import { TxnForm } from "@/components/txn-form";
 import { SplitEditor } from "@/components/split-editor";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, toDatetimeLocalIst } from "@/lib/dates";
+import type { RawAlert, Source } from "@/lib/types";
 import { formatPaise, paiseToInput } from "@/lib/money";
 import { paymentModeLabel } from "@/lib/labels";
 
@@ -24,6 +25,16 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
   ]);
 
   if (!txn) notFound();
+
+  const [alertSnaps, sourcesSnap] = await Promise.all([
+    Promise.all((txn.alertIds ?? []).map((alertId) => collections.rawAlerts().doc(alertId).get())),
+    collections.sources().get(),
+  ]);
+
+  const sourceLabel = new Map(sourcesSnap.docs.map((doc) => [doc.id, (doc.data() as Source).label]));
+  const alerts = alertSnaps
+    .filter((snapshot) => snapshot.exists)
+    .map((snapshot) => ({ id: snapshot.id, ...(snapshot.data() as RawAlert) }));
 
   const categories = categoriesSnap.docs.map((doc) => ({
     id: doc.id,
@@ -97,6 +108,46 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
           categories={categories}
           initial={initialSplits}
         />
+      </section>
+
+      <section className="rounded-[var(--radius)] border bg-card p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium">Alerts</h2>
+          {alerts.length > 1 ? (
+            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary">
+              {alerts.length} sources
+            </span>
+          ) : null}
+        </div>
+        {alerts.length === 0 ? (
+          <p className="mt-3 text-sm text-muted-foreground">
+            Entered by hand; no bank alert is linked to this row.
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y">
+            {alerts.map((alert) => (
+              <li key={alert.id} className="flex flex-wrap items-start gap-3 py-2 text-sm">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-muted-foreground">
+                    {sourceLabel.get(alert.sourceId) ?? alert.sourceId} ·{" "}
+                    {formatDateInIst(alert.receivedAt.toDate())}
+                    {alert.from ? ` · ${alert.from}` : ""}
+                  </p>
+                  <p className="mt-1 line-clamp-2 break-words text-muted-foreground">{alert.body}</p>
+                </div>
+                {alerts.length > 1 ? (
+                  <form action={unmergeAlertAction}>
+                    <input type="hidden" name="id" value={txn.id} />
+                    <input type="hidden" name="alertId" value={alert.id} />
+                    <Button type="submit" variant="ghost" size="sm">
+                      Not a duplicate
+                    </Button>
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="rounded-[var(--radius)] border bg-card p-4">

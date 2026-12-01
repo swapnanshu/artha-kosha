@@ -7,6 +7,7 @@ import { parseIstDateTime } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { txnInputSchema } from "@/lib/schemas";
 import { createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
+import { unmergeAlert } from "@/lib/firestore/unmerge";
 import { recomputeMonth } from "@/lib/firestore/stats";
 import type { FormState } from "@/lib/form-state";
 import type { TxnSplitLine } from "@/lib/types";
@@ -165,6 +166,17 @@ export async function saveSplitsAction(_prev: FormState, formData: FormData): Pr
   } catch (error) {
     return { status: "error", message: messageOf(error) };
   }
+}
+
+export async function unmergeAlertAction(formData: FormData): Promise<void> {
+  const session = await requireOwner();
+  const id = field(formData, "id");
+  const alertId = field(formData, "alertId");
+  if (!id || !alertId) return;
+
+  await unmergeAlert(id, alertId, session.email);
+  refresh();
+  revalidatePath(`/ledger/${id}`);
 }
 
 /** The repair button: rebuild one month's counters from the ledger itself. */

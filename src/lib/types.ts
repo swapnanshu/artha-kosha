@@ -104,6 +104,8 @@ export interface RawAlert {
   sourceId: string;
   externalId: string;
   from: string | null;
+  /** Kept so a reparse sees exactly what the first parse saw. */
+  subject?: string | null;
   receivedAt: Timestamp;
   /** Immutable, capped at 4 KB. */
   body: string;
