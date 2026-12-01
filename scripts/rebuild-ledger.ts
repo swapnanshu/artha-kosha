@@ -34,11 +34,24 @@ const repair = process.argv.includes("--repair");
 const relink = process.argv.includes("--relink");
 const apply = resume || rescan || repair || relink || process.argv.includes("--yes");
 
+/**
+ * .env.local values are commonly written in quotes. Next.js (and Bun) strip
+ * them; this loader must too, or FIREBASE_SERVICE_ACCOUNT_JSON arrives with a
+ * stray leading quote and TOKEN_ENC_KEY hashes a different string than the app.
+ */
+function envValue(raw: string): string {
+  const trimmed = raw.trim();
+  const quoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length > 1) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length > 1);
+  return quoted ? trimmed.slice(1, -1) : trimmed;
+}
+
 const env = readFileSync(".env.local", "utf8");
 for (const line of env.split(/\r?\n/)) {
   const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
   if (match?.[1] && match[2] !== undefined && !process.env[match[1]]) {
-    process.env[match[1]] = match[2];
+    process.env[match[1]] = envValue(match[2]);
   }
 }
 process.env.NEXT_PUBLIC_USE_EMULATORS = "false";

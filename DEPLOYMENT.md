@@ -21,7 +21,7 @@ Production **and** Preview unless noted).
 | `NEXT_PUBLIC_USE_EMULATORS` | `false` | must be `false` |
 | `GOOGLE_OAUTH_CLIENT_ID` | OAuth web client id | Sensitive |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth web client secret | **Sensitive** |
-| `TOKEN_ENC_KEY` | same value as local | **Sensitive** — changing it invalidates stored Gmail tokens |
+| `TOKEN_ENC_KEY` | same value as local | **Sensitive** — changing it invalidates stored Gmail tokens, see §1b |
 | `SMS_WEBHOOK_SECRET` | same value as local | **Sensitive** |
 | `CRON_SECRET` | same value as local | **Sensitive** |
 | `BACKUP_BUCKET` | `artha-kosha-backups` | plain |
@@ -32,6 +32,60 @@ emulator.
 
 Copy each value from `.env.local` (never commit that file). Locally the file is
 already git-ignored.
+
+## 1b. Rotating a secret
+
+Environment values are read once per process, so after changing any of them:
+redeploy on Vercel (**env changes only apply to a new deployment**) and restart
+`bun run dev` locally. Then check the three consumers below.
+
+**`TOKEN_ENC_KEY`** is the only one that loses data. It decrypts the sealed
+Gmail refresh token, so a new key makes every stored token permanently
+unreadable. The app detects this and marks both inboxes `Not connected` with
+`TOKEN_ENC_KEY changed, so the stored Gmail token can no longer be read.`
+Recovery is a reconnect, not a repair:
+
+1. `/sources` → **Connect Gmail** for each inbox. The callback seals a fresh
+   refresh token with the new key and freezes a new 12-month backfill.
+2. The backfill then proceeds one page per `/api/cron/sync` call.
+
+Previously ingested alerts and rows are untouched — losing the token stops
+future syncs, it does not erase the ledger.
+
+**`CRON_SECRET`** is only checked by `/api/cron/sync` and `/api/cron/reparse`,
+so the Cloud Scheduler job must be told the new value (read it from the file, so
+the secret is never pasted into a shell history or a chat):
+
+```bash
+CRON=$(sed -n 's/^CRON_SECRET=//p' .env.local | tr -d '"')
+gcloud scheduler jobs update http artha-kosha-sync \
+  --project smartcar-17fdf --location us-central1 \
+  --update-headers "Authorization=Bearer $CRON"
+```
+
+If that job does not exist yet (`gcloud scheduler jobs describe` fails), create
+it with the command in §6 instead — until it exists nothing triggers the sync.
+
+**`SMS_WEBHOOK_SECRET`** is only checked by `/api/ingest/sms`, so the phone app's
+`{"x-webhook-secret":"…"}` header has to be edited to the new value and saved
+with **Test** answering `{"ok":true,…}`.
+
+### Proving Vercel and local agree
+
+`GET /api/health` returns an 8-character SHA-256 fingerprint of each of the three
+secrets. It is a fingerprint, not the secret: it proves two copies match without
+shipping the value. Compare it with the local file:
+
+```bash
+for k in TOKEN_ENC_KEY CRON_SECRET SMS_WEBHOOK_SECRET; do
+  v=$(sed -n "s/^$k=//p" .env.local | tr -d '"')
+  printf '%-18s %s\n' "$k" "$(printf %s "$v" | sha256sum | cut -c1-8)"
+done
+```
+
+A `null` in the response means that variable is not set on that environment; a
+different fingerprint means the deployment is still running an old value or was
+not redeployed after the change.
 
 ## 2. Google OAuth — register both redirect URIs
 
@@ -169,3 +223,8 @@ gcloud scheduler jobs create http artha-kosha-sync \
 
 `/api/cron/sync` also advances the 12-month Gmail backfill one page per call, so
 a fresh connection fills itself in over the next few hours.
+
+`GET /api/cron/reparse` replays the alerts still in the review queue through the
+current parser (same bearer secret, optional `?limit=`, capped at 200). Call it
+once after a parser change ships. It only adds rows for messages you have not
+already decided on and never rewrites an existing transaction.

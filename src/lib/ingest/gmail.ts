@@ -58,6 +58,15 @@ function senderFilter(): string {
   return `from:(${SENDER_FILTER})`;
 }
 
+/**
+ * A sealed token is only readable with the exact key that sealed it, so
+ * rotating TOKEN_ENC_KEY makes every stored refresh token permanently dead.
+ * The inbox has to be reconnected; this message says so plainly instead of
+ * surfacing OpenSSL's "unable to authenticate data".
+ */
+const KEY_MISMATCH =
+  "TOKEN_ENC_KEY changed, so the stored Gmail token can no longer be read. Reconnect this inbox.";
+
 export function backfillQuery(now = Date.now()): string {
   const after = Math.floor((now - BACKFILL_DAYS * 24 * 60 * 60 * 1000) / 1000);
   return `after:${after} ${senderFilter()}`;
@@ -368,12 +377,27 @@ export async function syncGmailSource(
   const summary = emptySummary(sourceId, source.label);
   const ctx = await loadIngestContext();
 
+  let refreshToken: string;
   try {
-    const refreshToken = openSecret({
+    refreshToken = openSecret({
       enc: source.gmail.refreshTokenEnc,
       iv: source.gmail.iv,
       tag: source.gmail.tag,
     });
+  } catch (error) {
+    // Keep the source usable: clearing `gmail` turns the Sources row back into
+    // a Connect button, which is the only recovery after a key rotation.
+    console.error(`[ingest] sealed Gmail token unreadable for ${sourceId}`, error);
+    summary.error = KEY_MISMATCH;
+    await ref.set(
+      { isActive: false, gmail: null, backfill: null, lastError: KEY_MISMATCH },
+      { merge: true },
+    );
+    await recordRun(started, summary);
+    return summary;
+  }
+
+  try {
     const tokens = await refreshAccessToken(refreshToken);
 
     const backfill = source.backfill;
@@ -453,9 +477,14 @@ export async function syncGmailSource(
     );
   }
 
+  await recordRun(started, summary);
+  return summary;
+}
+
+async function recordRun(started: number, summary: SyncSummary): Promise<void> {
   const run: IngestRun = {
     kind: "gmail",
-    sourceId,
+    sourceId: summary.sourceId,
     fetched: summary.fetched,
     created: summary.created,
     merged: summary.merged,
@@ -466,8 +495,6 @@ export async function syncGmailSource(
     startedAt: Timestamp.fromMillis(started),
   };
   await collections.ingestRuns().add(run);
-
-  return summary;
 }
 
 /** Every active Gmail source, one after another, each with its own receipt. */
