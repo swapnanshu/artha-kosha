@@ -7,8 +7,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Hit by Cloud Scheduler every 15 minutes with the CRON_SECRET header. Any
- * caller without the secret gets a 401 and learns nothing about the ledger.
+ * Hit once a day by Vercel Cron (vercel.json) with the CRON_SECRET header, and
+ * by any other scheduler the owner adds. A caller without the secret gets a 401
+ * and learns nothing about the ledger.
  */
 export async function GET(request: Request) {
   const expected = serverEnv().CRON_SECRET;

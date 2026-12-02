@@ -12,6 +12,8 @@ import type {
   RawAlert,
   Source,
   Txn,
+  IgnoredSender,
+  RecurringDebit,
 } from "@/lib/types";
 
 function col<T>(db: Firestore, path: string): CollectionReference<T> {
@@ -31,4 +33,6 @@ export const collections = {
   ingestRuns: () => col<IngestRun>(adminDb(), "ingestRuns"),
   audit: () => col<AuditEntry>(adminDb(), "audit"),
   idempotency: () => col<{ expiresAt: FirebaseFirestore.Timestamp }>(adminDb(), "idempotency"),
+  recurringDebits: () => col<RecurringDebit>(adminDb(), "recurringDebits"),
+  ignoredSenders: () => col<IgnoredSender>(adminDb(), "ignoredSenders"),
 } as const;

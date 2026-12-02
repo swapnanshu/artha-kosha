@@ -38,6 +38,8 @@ interface TxnFormProps {
   accounts: AccountOption[];
   nowLocal: string;
   defaults?: TxnDefaults;
+  /** Set when this entry came from the review queue, so the alert is linked. */
+  alertId?: string | null;
 }
 
 const input =
@@ -72,7 +74,7 @@ function CategorySelect({ categories, value }: { categories: CategoryOption[]; v
   );
 }
 
-export function TxnForm({ mode, categories, accounts, nowLocal, defaults }: TxnFormProps) {
+export function TxnForm({ mode, categories, accounts, nowLocal, defaults, alertId }: TxnFormProps) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(
     mode === "create" ? createTxnAction : updateTxnAction,
     idleForm,
@@ -93,7 +95,8 @@ export function TxnForm({ mode, categories, accounts, nowLocal, defaults }: TxnF
 
   return (
     <form ref={formRef} action={formAction} className="space-y-3">
-      {defaults ? <input type="hidden" name="id" value={defaults.id} /> : null}
+      {defaults?.id ? <input type="hidden" name="id" value={defaults.id} /> : null}
+      {alertId ? <input type="hidden" name="alertId" value={alertId} /> : null}
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <label className={label}>

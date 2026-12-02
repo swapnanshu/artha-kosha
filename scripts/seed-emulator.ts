@@ -59,6 +59,10 @@ const categories = [
   { slug: "rent", name: "Rent & Housing", kind: "expense", color: "#a855f7", sortOrder: 7 },
   { slug: "healthcare", name: "Healthcare", kind: "expense", color: "#ef4444", sortOrder: 8 },
   { slug: "emis", name: "EMIs", kind: "expense", color: "#78716c", sortOrder: 9 },
+  // A home-loan EMI and its attached insurance premium are separate products,
+  // so they stay readable apart instead of disappearing into "EMIs".
+  { slug: "loan", name: "Loan", kind: "expense", color: "#b45309", sortOrder: 15 },
+  { slug: "insurance", name: "Insurance", kind: "expense", color: "#0891b2", sortOrder: 16 },
   { slug: "salary", name: "Salary/Income", kind: "income", color: "#059669", sortOrder: 10 },
   { slug: "cashback", name: "Cashback/Refunds", kind: "income", color: "#84cc16", sortOrder: 11 },
   { slug: "investments", name: "Investments", kind: "investment", color: "#0f766e", sortOrder: 12 },

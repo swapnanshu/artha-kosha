@@ -4,9 +4,12 @@ import { collections } from "@/lib/firestore/collections";
 import { getMonthStats } from "@/lib/firestore/stats";
 import { listTxns } from "@/lib/queries/ledger";
 import { formatDateInIst, formatYearMonth, toDatetimeLocalIst, yearMonthInIst } from "@/lib/dates";
-import { formatPaise } from "@/lib/money";
+import { formatPaise, paiseToInput } from "@/lib/money";
 import { paymentModeLabel } from "@/lib/labels";
-import { TxnForm } from "@/components/txn-form";
+import { TxnForm, type TxnDefaults } from "@/components/txn-form";
+import { parseAlert } from "@/lib/ingest/parse";
+import { dismissAlertAction } from "@/app/actions/sources";
+import type { RawAlert } from "@/lib/types";
 import { FilterBar } from "@/components/filter-bar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,6 +22,26 @@ type SearchParams = Record<string, string | string[] | undefined>;
 function first(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0]?.trim() ?? "";
   return value?.trim() ?? "";
+}
+
+function channelLabel(sourceId: string): string {
+  if (sourceId === "gmail-primary") return "Gmail inbox 1";
+  if (sourceId === "gmail-secondary") return "Gmail inbox 2";
+  if (sourceId === "sms-phone") return "Phone SMS";
+  return sourceId;
+}
+
+/**
+ * A message the owner chose to add by hand. A row already linked, dismissed or
+ * entered manually is not review material any more.
+ */
+async function loadReviewAlert(id: string): Promise<{ id: string; alert: RawAlert } | null> {
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(id)) return null;
+  const snapshot = await collections.rawAlerts().doc(id).get();
+  if (!snapshot.exists) return null;
+  const alert = snapshot.data() as RawAlert;
+  if (alert.txnId || alert.parseStatus === "ignored" || alert.parseStatus === "manual") return null;
+  return { id: snapshot.id, alert };
 }
 
 /** The last 12 IST months, plus whatever month is being viewed. */
@@ -46,6 +69,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
     q: first(params.q),
   };
   const cursor = first(params.cursor) || null;
+  const alertParam = first(params.alert);
 
   const [categoriesSnap, accountsSnap, page, stats] = await Promise.all([
     collections.categories().orderBy("sortOrder", "asc").get(),
@@ -69,8 +93,42 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
     kind: doc.data().kind,
   }));
   const accounts = accountsSnap.docs
-    .map((doc) => ({ id: doc.id, name: doc.data().name, isActive: doc.data().isActive }))
+    .map((doc) => ({
+      id: doc.id,
+      name: doc.data().name,
+      isActive: doc.data().isActive,
+      last4: doc.data().last4 as string | null,
+    }))
     .filter((account) => account.isActive);
+
+  const reviewAlert = alertParam ? await loadReviewAlert(alertParam) : null;
+  // Everything the message itself can prove is filled in: amount, direction,
+  // date, payment mode and (through the last 4) the account. Only the category
+  // and a payee name still need a human.
+  const reviewDefaults: TxnDefaults | null = (() => {
+    if (!reviewAlert) return null;
+    const receivedAt = reviewAlert.alert.receivedAt.toDate();
+    const parsed = parseAlert({
+      from: reviewAlert.alert.from,
+      subject: reviewAlert.alert.subject ?? null,
+      body: reviewAlert.alert.body,
+      receivedAt,
+    });
+    const amountPaise = parsed.amountPaise ?? reviewAlert.alert.candidate?.amountPaise ?? null;
+    const last4 = parsed.last4 ?? reviewAlert.alert.candidate?.last4 ?? null;
+    return {
+      id: "",
+      amount: amountPaise === null ? "" : paiseToInput(amountPaise),
+      direction: parsed.direction ?? reviewAlert.alert.candidate?.direction ?? "debit",
+      categoryId: null,
+      accountId: accounts.find((account) => last4 && account.last4 === last4)?.id ?? null,
+      occurredAtLocal: toDatetimeLocalIst(parsed.occurredAt ?? receivedAt),
+      paymentMode: parsed.paymentMode,
+      merchantRaw: parsed.merchantRaw ?? reviewAlert.alert.candidate?.merchantRaw ?? null,
+      last4,
+      notes: null,
+    };
+  })();
 
   const categoryName = new Map(categories.map((category) => [category.id, category.name]));
   const accountName = new Map(accounts.map((account) => [account.id, account.name]));
@@ -104,12 +162,46 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
       </div>
 
       <section className="rounded-[var(--radius)] border bg-card p-4">
-        <h2 className="mb-3 text-sm font-medium">Quick add</h2>
+        <h2 className="mb-3 text-sm font-medium">
+          {reviewAlert ? "Review this message" : "Quick add"}
+        </h2>
+        {reviewAlert ? (
+          <div className="mb-4 space-y-2 rounded-md border border-primary/30 bg-accent/60 p-3">
+            <p className="text-xs text-muted-foreground">
+              {channelLabel(reviewAlert.alert.sourceId)} ·{" "}
+              {formatDateInIst(reviewAlert.alert.receivedAt.toDate())}
+              {reviewAlert.alert.from ? ` · ${reviewAlert.alert.from}` : ""}
+            </p>
+            {reviewAlert.alert.subject ? (
+              <p className="text-sm font-medium break-words">{reviewAlert.alert.subject}</p>
+            ) : null}
+            <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words text-xs text-muted-foreground">
+              {reviewAlert.alert.body}
+            </p>
+            <p className="text-xs">
+              Amount, date, mode and account are prefilled where the message allowed it. Pick the category,
+              fix anything that looks off, then save — the message is cleared from the queue.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <form action={dismissAlertAction}>
+                <input type="hidden" name="id" value={reviewAlert.id} />
+                <Button type="submit" variant="ghost" size="sm">
+                  Dismiss
+                </Button>
+              </form>
+              <Link href="/sources" className="text-xs underline">
+                Back to review queue
+              </Link>
+            </div>
+          </div>
+        ) : null}
         <TxnForm
           mode="create"
           categories={categories}
           accounts={accounts}
           nowLocal={toDatetimeLocalIst(new Date())}
+          defaults={reviewDefaults ?? undefined}
+          alertId={reviewAlert?.id ?? null}
         />
       </section>
 

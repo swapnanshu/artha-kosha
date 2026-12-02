@@ -227,14 +227,18 @@ expression to `*/15 * * * *` and new mail lands within the quarter hour. Without
 an upgrade the alternative is Cloud Scheduler (3 free jobs per billing account)
 pointed at the same URL:
 
+The repository has that ready as a script (idempotent: it updates the job if it
+already exists):
+
 ```bash
-gcloud scheduler jobs create http artha-kosha-sync \
-  --project smartcar-17fdf --location us-central1 \
-  --schedule "*/15 * * * *" --time-zone "Asia/Kolkata" \
-  --uri "https://arthakosha.vercel.app/api/cron/sync" \
-  --http-method GET \
-  --headers "Authorization=Bearer <CRON_SECRET>"
+bash scripts/setup-cloud-scheduler.sh          # daily at 07:30 IST
+bash scripts/setup-cloud-scheduler.sh --run    # ...and fire one tick now
 ```
+
+Two things only you can do, because gcloud needs a browser and a billing
+account: `gcloud auth login`, then enable billing on the project (Cloud
+Scheduler includes 3 free jobs per billing account). Registration is not
+needed: the job sends `Authorization: Bearer $CRON_SECRET` itself.
 
 Run one tick by hand at any time:
 
@@ -250,3 +254,55 @@ a fresh connection fills itself in over the next few hours.
 current parser (same bearer secret, optional `?limit=`, capped at 200). Call it
 once after a parser change ships. It only adds rows for messages you have not
 already decided on and never rewrites an existing transaction.
+
+## 7. Recurring mandates (IDBI home loan + attached insurance)
+
+The EMI and the premium arrive as SBI NACH alerts that name no payee at all:
+"your A/c XX9711 has a debit by NACH of Rs 56,259.00". No keyword can know
+which is which, so the mapping is stored as a `recurringDebits` document:
+
+| Label | Amount | Day (IST) | Category |
+| --- | --- | --- | --- |
+| IDBI Home Loan EMI | ₹56,259.00 | 10th | `loan` |
+| IDBI Loan Insurance Premium | ₹1,084.00 | 10th | `insurance` |
+
+Each rule carries `amountPaise`, `tolerancePercent`, `dayOfMonth` /
+`dayTolerance`, `senderPattern` (`cbsalerts.sbi@` — the SBI CBS alert mailbox
+only, so an SBI Card alert is never mistaken for the EMI) and the `label` that
+becomes the ledger merchant.
+
+**The amount is a window, not a fixed figure.** A floating home-loan rate moves
+the EMI, so a match inside `tolerancePercent` is accepted and ingest adopts the
+matched amount as the new expectation. A revision that lands outside the window
+still reaches the ledger, just uncategorised — fix that row once, or widen the
+rule, and the next month is automatic.
+
+Repair or re-seed both mandates (dry run first; `--apply` writes):
+
+```bash
+bun --conditions react-server scripts/sync-recurring-debits.ts
+bun --conditions react-server scripts/sync-recurring-debits.ts --apply
+```
+
+It creates the `loan` and `insurance` categories if missing, stores the rules,
+relabels every existing row they explain and moves the month counters in the
+same transaction. Safe to run twice.
+
+## 8. Review queue
+
+`/sources` shows the true pending total (a Firestore aggregation over
+`parsed_incomplete` + `unparsed`), a per-channel split, and 20 newest messages
+per page. Dismiss is one click and decrements the total. "Add to ledger" opens
+the ledger form prefilled from the message (amount, direction, date, mode,
+account) and links the alert when saved, so it leaves the queue.
+
+"Ignore this sender" stores the exact From address in `ignoredSenders` and
+dismisses every pending message from it — 279 Amazon Pay receipts are one
+decision, not 279. Undo it from "Ignored senders" on the same page; new mail
+from a muted sender is stamped `ignored` at ingest and never appears.
+
+Ordering needs no extra index: a plain `orderBy receivedAt desc` uses the
+automatic single-field index, a per-channel list uses the existing
+`sourceId + receivedAt` index, and the pending filter is applied while walking
+the page (about three alerts are read per row shown). The true totals come from
+Firestore count aggregations, not the page length.

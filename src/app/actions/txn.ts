@@ -7,6 +7,7 @@ import { parseIstDateTime } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { txnInputSchema } from "@/lib/schemas";
 import { createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
+import { collections } from "@/lib/firestore/collections";
 import { unmergeAlert } from "@/lib/firestore/unmerge";
 import { recomputeMonth } from "@/lib/firestore/stats";
 import type { FormState } from "@/lib/form-state";
@@ -35,6 +36,8 @@ interface ParsedTxn {
   ok: true;
   values: Parameters<typeof createTxn>[0];
   remember: boolean;
+  /** Present when the entry is being made from a review-queue message. */
+  alertId: string | null;
 }
 
 function parseTxnForm(formData: FormData): ParsedTxn | { ok: false; message: string } {
@@ -66,7 +69,12 @@ function parseTxnForm(formData: FormData): ParsedTxn | { ok: false; message: str
     return { ok: false, message: parsed.error.issues[0]?.message ?? "That entry is not valid." };
   }
 
-  return { ok: true, values: parsed.data, remember: field(formData, "remember") === "on" };
+  return {
+    ok: true,
+    values: parsed.data,
+    remember: field(formData, "remember") === "on",
+    alertId: nullable(field(formData, "alertId")),
+  };
 }
 
 export async function createTxnAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -74,13 +82,33 @@ export async function createTxnAction(_prev: FormState, formData: FormData): Pro
   const parsed = parseTxnForm(formData);
   if (!parsed.ok) return { status: "error", message: parsed.message };
 
+  // A review-queue entry names the alert it came from; linking it in the same
+  // write is what clears the message from the queue.
+  if (parsed.alertId) {
+    const snapshot = await collections.rawAlerts().doc(parsed.alertId).get();
+    const alert = snapshot.data();
+    if (!snapshot.exists || !alert) {
+      return { status: "error", message: "That message is no longer available." };
+    }
+    if (alert.txnId) {
+      return { status: "error", message: "That message is already linked to a transaction." };
+    }
+  }
+
+  let id: string;
   try {
-    const id = await createTxn(parsed.values, session.email, parsed.remember);
+    id = await createTxn(parsed.values, session.email, parsed.remember, parsed.alertId);
     refresh();
-    return { status: "ok", message: "Saved.", id };
   } catch (error) {
     return { status: "error", message: messageOf(error) };
   }
+
+  if (parsed.alertId) {
+    revalidatePath("/sources");
+    redirect("/sources?reviewed=1");
+  }
+
+  return { status: "ok", message: "Saved.", id };
 }
 
 export async function updateTxnAction(_prev: FormState, formData: FormData): Promise<FormState> {

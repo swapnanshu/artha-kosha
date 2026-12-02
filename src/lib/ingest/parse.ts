@@ -160,7 +160,7 @@ function detectMode(text: string, isCardBill: boolean): PaymentMode {
   if (/\bcredit\s*card\b|\bcc\b/i.test(text)) return "credit_card";
   if (/\bdebit\s*card\b|\batm\b/i.test(text)) return "debit_card";
   if (/\b(neft|imps|rtgs)\b/i.test(text)) return "imps_neft";
-  if (/\b(autopay|auto[- ]debit|mandate|e-?nach|standing instruction)\b/i.test(text)) {
+  if (/\b(autopay|auto[- ]debit|mandate|e-?nach|nach|standing instruction)\b/i.test(text)) {
     return "auto_debit";
   }
   if (/\b(netbanking|net banking|internet banking)\b/i.test(text)) return "netbanking";

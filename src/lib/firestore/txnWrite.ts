@@ -6,7 +6,15 @@ import { applyStats, categoryKindLookup, contributionOf } from "@/lib/firestore/
 import { yearMonthInIst } from "@/lib/dates";
 import { merchantRuleKey, merchantTokens, normalizeMerchant } from "@/lib/merchant";
 import type { TxnInput } from "@/lib/schemas";
-import type { CategoryKind, Direction, MerchantRule, PaymentMode, Txn, TxnSplitLine } from "@/lib/types";
+import type {
+  CategoryKind,
+  Direction,
+  MerchantRule,
+  PaymentMode,
+  RawAlert,
+  Txn,
+  TxnSplitLine,
+} from "@/lib/types";
 
 /**
  * Soft-deleted rows leave their month by moving here, so every list query that
@@ -115,15 +123,29 @@ export async function createTxn(
   input: TxnInput,
   actor: string,
   remember: boolean,
+  alertId: string | null = null,
 ): Promise<string> {
   const kindOf = await categoryKindLookup();
   const txn = buildTxn(input, kindOf(input.categoryId));
+  // Entered by hand from a message: the row keeps the link, and the alert is
+  // marked `manual` so the review queue stops asking about it.
+  if (alertId) {
+    txn.alertIds = [alertId];
+    txn.alertCount = 1;
+  }
   const ref = collections.txn().doc();
 
   const batch = adminDb().batch();
   batch.set(ref, txn);
   applyStats(batch, txn.yearMonth, contributionOf(txn, kindOf), 1);
   batch.set(collections.audit().doc(), auditDoc("txn.create", ref.id, actor, null, snapshotOf(txn)));
+  if (alertId) {
+    batch.set(
+      collections.rawAlerts().doc(alertId),
+      { txnId: ref.id, parseStatus: "manual", reviewedAt: Timestamp.now() } as unknown as RawAlert,
+      { merge: true },
+    );
+  }
 
   if (remember) {
     const rule = rememberMerchant(txn);

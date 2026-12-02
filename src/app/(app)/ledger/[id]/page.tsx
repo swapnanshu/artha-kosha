@@ -45,6 +45,11 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
     .map((doc) => ({ id: doc.id, name: doc.data().name, isActive: doc.data().isActive }))
     .filter((account) => account.isActive);
 
+  // Which channel(s) actually produced this row, instead of a hardcoded word.
+  const sourceNames = [
+    ...new Set(alerts.map((alert) => sourceLabel.get(alert.sourceId) ?? alert.sourceId)),
+  ].join(", ");
+
   const initialSplits =
     txn.splits?.map((line) => ({
       amount: paiseToInput(line.amountPaise),
@@ -169,7 +174,7 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
       <dl className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
         <div>
           <dt className="uppercase tracking-wide">Source</dt>
-          <dd>manual entry · category source {txn.categorySource}</dd>
+          <dd>{sourceNames || "manual entry"} · category source {txn.categorySource}</dd>
         </div>
         <div>
           <dt className="uppercase tracking-wide">Links</dt>

@@ -196,6 +196,43 @@ export interface DedupeKey {
   createdAt?: Timestamp;
 }
 
+/**
+ * A standing mandate such as a NACH home-loan EMI. The bank email names no
+ * payee, so the label, category and expected amount live here and are matched
+ * on every later debit. `tolerancePercent` absorbs a floating-rate revision,
+ * and ingest adopts each matched amount as the new expectation.
+ */
+export interface RecurringDebit {
+  label: string;
+  categoryId: string;
+  accountId: string | null;
+  direction: Direction;
+  amountPaise: Paise;
+  tolerancePercent: number;
+  /** Expected debit day in IST; null matches any day. */
+  dayOfMonth: number | null;
+  dayTolerance: number;
+  /** Lowercase fragment of the sender, e.g. "sbi". */
+  senderPattern: string | null;
+  /** Restrict to one payment channel, e.g. a NACH auto debit. */
+  paymentMode: PaymentMode | null;
+  isActive: boolean;
+  hitCount: number;
+  lastMatchedAt: Timestamp | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+/** A sender the owner never wants in the review queue again. */
+export interface IgnoredSender {
+  /** Normalised sender identity, also the document id. */
+  sender: string;
+  label: string;
+  hitCount: number;
+  createdAt: Timestamp;
+  lastUsedAt: Timestamp;
+}
+
 /** The doc id for an alert: deterministic, so `create()` is the idempotency lock. */
 export function alertDocId(sourceId: string, externalId: string): string {
   return `${sourceId}_${externalId}`;

@@ -7,6 +7,8 @@ import { yearMonthInIst } from "@/lib/dates";
 import { merchantRuleKey, merchantTokens, normalizeMerchant } from "@/lib/merchant";
 import { alertDocId, type Account, type AccountKind, type Category, type Direction, type MerchantRule, type PaymentMode, type RawAlert, type Source, type Txn } from "@/lib/types";
 import { parseAlert, senderTemplate, type ParsedAlert } from "@/lib/ingest/parse";
+import { matchRecurringDebit, senderKey, type RecurringRule } from "@/lib/ingest/recurring";
+import type { IgnoredSender, RecurringDebit } from "@/lib/types";
 import { dedupeIdsFor, sameDedupeEvent, type DedupeDoc } from "@/lib/dedupe";
 
 export const CARD_BILL_CATEGORY = "card-bill";
@@ -35,26 +37,41 @@ export interface IngestContext {
   accounts: Array<Account & { id: string }>;
   categories: Map<string, Category>;
   rules: Array<MerchantRule & { id: string }>;
+  /** Standing NACH mandates: an email that names no payee still gets a name. */
+  recurring: RecurringRule[];
+  /** Senders the owner has told us never to surface again. */
+  ignoredSenders: Set<string>;
   kindOf: CategoryKindLookup;
 }
 
 export async function loadIngestContext(): Promise<IngestContext> {
   const db = adminDb();
-  const [accountSnapshot, categorySnapshot, ruleSnapshot] = await Promise.all([
-    db.collection("accounts").where("isActive", "==", true).get(),
-    collections.categories().get(),
-    collections.merchantRules().limit(500).get(),
-  ]);
+  const [accountSnapshot, categorySnapshot, ruleSnapshot, recurringSnapshot, ignoredSnapshot] =
+    await Promise.all([
+      db.collection("accounts").where("isActive", "==", true).get(),
+      collections.categories().get(),
+      collections.merchantRules().limit(500).get(),
+      collections.recurringDebits().get(),
+      collections.ignoredSenders().limit(500).get(),
+    ]);
 
   const categories = new Map<string, Category>();
   for (const doc of categorySnapshot.docs) categories.set(doc.id, doc.data());
 
   const rules = ruleSnapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+  const recurring = recurringSnapshot.docs.map(
+    (doc) => ({ ...(doc.data() as RecurringDebit), id: doc.id }) as RecurringRule,
+  );
+  const ignoredSenders = new Set(
+    ignoredSnapshot.docs.map((doc) => (doc.data() as IgnoredSender).sender),
+  );
 
   return {
     accounts: accountSnapshot.docs.map((doc) => ({ ...(doc.data() as Account), id: doc.id })),
     categories,
     rules,
+    recurring,
+    ignoredSenders,
     kindOf: await categoryKindLookup(),
   };
 }
@@ -123,6 +140,9 @@ const KEYWORDS: Array<[RegExp, string]> = [
   [/amazon|flipkart|myntra|ajio|meesho|nykaa|decathlon|croma|reliance digital/i, "shopping"],
   [/apollo|pharmacy|hospital|clinic|medplus|diagnostic|1mg|pharmeasy|doctor/i, "healthcare"],
   [/rent|landlord|housing society|maintenance/i, "rent"],
+  // A payee that names the product beats the generic "loan" rule below.
+  [/home loan|housing loan|loan emi|idbi loan/i, "loan"],
+  [/insurance|premium|policy renewal/i, "insurance"],
   [/emi|loan|bajaj finance|hdb financial/i, "emis"],
   [/salary|payroll|stipend/i, "salary"],
   [/refund|cashback|reversal/i, "cashback"],
@@ -258,6 +278,8 @@ export async function ingestAlert(
     receivedAt: input.receivedAt,
   });
 
+  const ignoredSender = ctx.ignoredSenders.has(senderKey(input.from) ?? "");
+
   const rawAlert: RawAlert = {
     sourceId: input.sourceId,
     externalId: input.externalId,
@@ -273,6 +295,10 @@ export async function ingestAlert(
     txnId: null,
     reviewedAt: null,
   };
+
+  // A sender the owner has muted never reaches the queue again, even when a
+  // new message from it arrives after the mute was set.
+  if (ignoredSender) rawAlert.parseStatus = "ignored";
 
   // `create()` is the idempotency lock: a re-synced Gmail message is a no-op.
   try {
@@ -293,17 +319,37 @@ export async function ingestAlert(
     }
   }
 
-  if (parsed.parseStatus === "ignored") return { outcome: "ignored", txnId: null };
+  if (rawAlert.parseStatus === "ignored") return { outcome: "ignored", txnId: null };
   if (parsed.parseStatus === "unparsed") return { outcome: "review", txnId: null };
   if (parsed.amountPaise === null || parsed.direction === null) {
     return { outcome: "review", txnId: null };
   }
 
   const occurredAt = parsed.occurredAt ?? input.receivedAt;
-  const account = resolveAccount(parsed, input.from, ctx);
-  const category = resolveCategory(parsed, ctx);
+  // A NACH debit names neither a payee nor a purpose, so no keyword can tell a
+  // home-loan EMI from an insurance premium. A stored mandate can, and it
+  // carries the amount window that survives a floating-rate revision.
+  const recurring = matchRecurringDebit(
+    {
+      amountPaise: parsed.amountPaise,
+      direction: parsed.direction,
+      paymentMode: parsed.paymentMode,
+      merchantRaw: parsed.merchantRaw,
+    },
+    input.from,
+    occurredAt,
+    ctx.recurring,
+  );
+  const merchantRaw = recurring?.label ?? parsed.merchantRaw;
+  const account = recurring
+    ? (ctx.accounts.find((entry) => entry.id === recurring.accountId) ??
+      resolveAccount(parsed, input.from, ctx))
+    : resolveAccount(parsed, input.from, ctx);
+  const category = recurring
+    ? { categoryId: recurring.categoryId, source: "rule" as const }
+    : resolveCategory(parsed, ctx);
 
-  const merchantNorm = normalizeMerchant(parsed.merchantRaw);
+  const merchantNorm = normalizeMerchant(merchantRaw);
   const candidateDoc: DedupeDoc = {
     txnId: "",
     amountPaise: parsed.amountPaise,
@@ -367,12 +413,12 @@ export async function ingestAlert(
           accountId: before.accountId ?? account?.id ?? null,
           last4: before.last4 ?? parsed.last4,
           referenceId: before.referenceId ?? parsed.referenceId,
-          merchantRaw: before.merchantRaw ?? parsed.merchantRaw,
+          merchantRaw: before.merchantRaw ?? merchantRaw,
           merchantNorm: before.merchantNorm ?? merchantNorm,
           merchantTokens:
             Array.isArray(before.merchantTokens) && before.merchantTokens.length > 0
               ? before.merchantTokens
-              : merchantTokens(parsed.merchantRaw),
+              : merchantTokens(merchantRaw),
           alertIds: [...(before.alertIds ?? []), alertId],
           alertCount: (before.alertCount ?? 0) + 1,
           updatedAt: serverNow(),
@@ -427,9 +473,9 @@ export async function ingestAlert(
       direction: parsed.direction!,
       categoryId: category.categoryId,
       accountId: account?.id ?? null,
-      merchantRaw: parsed.merchantRaw,
+      merchantRaw,
       merchantNorm,
-      merchantTokens: merchantTokens(parsed.merchantRaw),
+      merchantTokens: merchantTokens(merchantRaw),
       paymentMode: parsed.paymentMode,
       last4: parsed.last4,
       referenceId: parsed.referenceId,
@@ -447,6 +493,20 @@ export async function ingestAlert(
     };
 
     transaction.set(newRef, txn);
+    if (recurring) {
+      // Adopt the amount that just matched: next month's revised EMI is the
+      // current expectation, and the window moves with it.
+      transaction.set(
+        collections.recurringDebits().doc(recurring.id),
+        {
+          amountPaise: txn.amountPaise,
+          hitCount: FieldValue.increment(1),
+          lastMatchedAt: serverNow(),
+          updatedAt: serverNow(),
+        },
+        { merge: true },
+      );
+    }
     applyStats(transaction, txn.yearMonth, contributionOf(txn, ctx.kindOf), 1);
     transaction.set(
       collections.audit().doc(),
