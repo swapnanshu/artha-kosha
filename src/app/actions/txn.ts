@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth/verify-owner";
-import { parseIstDateTime } from "@/lib/dates";
+import { parseIstDateTime, yearMonthInIst } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { txnInputSchema } from "@/lib/schemas";
 import { createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
@@ -119,8 +119,10 @@ export async function updateTxnAction(_prev: FormState, formData: FormData): Pro
   const parsed = parseTxnForm(formData);
   if (!parsed.ok) return { status: "error", message: parsed.message };
 
+  const values = parsed.values;
+  const month = yearMonthInIst(values.occurredAt);
+
   try {
-    const values = parsed.values;
     await updateTxn(
       id,
       {
@@ -140,10 +142,15 @@ export async function updateTxnAction(_prev: FormState, formData: FormData): Pro
     );
     refresh();
     revalidatePath(`/ledger/${id}`);
-    return { status: "ok", message: "Updated.", id };
   } catch (error) {
     return { status: "error", message: messageOf(error) };
   }
+
+  // Saving is done: show the ledger of the month the row now lives in, with that
+  // row named and highlighted. Staying on the form left the header (old date and
+  // amount) disagreeing with the fields, and a link to that same page read as
+  // "open the record I just edited" without showing the change anywhere new.
+  redirect(`/ledger?month=${month}&updated=${encodeURIComponent(id)}`);
 }
 
 /** Soft delete from the ledger row or the edit page. */

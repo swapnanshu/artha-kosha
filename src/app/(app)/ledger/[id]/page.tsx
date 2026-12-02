@@ -61,7 +61,10 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href="/ledger" className="text-sm text-muted-foreground underline">
+          <Link
+            href={txn.yearMonth.startsWith("zz-") ? "/ledger" : `/ledger?month=${txn.yearMonth}`}
+            className="text-sm text-muted-foreground underline"
+          >
             ← Ledger
           </Link>
           <h1 className="mt-1 text-xl font-semibold tracking-tight">

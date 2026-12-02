@@ -3,6 +3,7 @@ import Link from "next/link";
 import { collections } from "@/lib/firestore/collections";
 import { getMonthStats } from "@/lib/firestore/stats";
 import { listTxns } from "@/lib/queries/ledger";
+import { getTxn } from "@/lib/firestore/txnWrite";
 import { formatDateInIst, formatYearMonth, toDatetimeLocalIst, yearMonthInIst } from "@/lib/dates";
 import { formatPaise, paiseToInput } from "@/lib/money";
 import { paymentModeLabel } from "@/lib/labels";
@@ -70,6 +71,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   };
   const cursor = first(params.cursor) || null;
   const alertParam = first(params.alert);
+  const updatedParam = first(params.updated);
 
   const [categoriesSnap, accountsSnap, page, stats] = await Promise.all([
     collections.categories().orderBy("sortOrder", "asc").get(),
@@ -133,6 +135,11 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   const categoryName = new Map(categories.map((category) => [category.id, category.name]));
   const accountName = new Map(accounts.map((account) => [account.id, account.name]));
 
+  // Landing back from an edit: the saved row is named here and highlighted in
+  // the table below, so the confirmation is the ledger entry itself rather than
+  // a link that loops back into the form it came from.
+  const updatedTxn = /^[A-Za-z0-9_-]{3,200}$/.test(updatedParam) ? await getTxn(updatedParam) : null;
+
   const exportQuery = new URLSearchParams({ month: values.month });
   if (values.categoryId) exportQuery.set("categoryId", values.categoryId);
   if (values.accountId) exportQuery.set("accountId", values.accountId);
@@ -160,6 +167,22 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
           </a>
         </div>
       </div>
+
+      {updatedTxn ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-primary/40 bg-accent px-3 py-2 text-sm">
+          <span className="font-medium">Changes saved</span>
+          <span>
+            {updatedTxn.merchantRaw ?? "Transaction"} · {formatPaise(updatedTxn.amountPaise)} ·{" "}
+            {categoryName.get(updatedTxn.categoryId ?? "") ?? "Uncategorised"}
+          </span>
+          <Link
+            href={`/ledger?month=${month}`}
+            className="ml-auto text-xs text-muted-foreground underline"
+          >
+            Dismiss
+          </Link>
+        </div>
+      ) : null}
 
       <section className="rounded-[var(--radius)] border bg-card p-4">
         <h2 className="mb-3 text-sm font-medium">
@@ -243,7 +266,13 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
             {page.rows.map((row) => {
               const label = categoryName.get(row.categoryId ?? "") ?? "Uncategorised";
               return (
-                <tr key={row.id} className="border-b last:border-0 hover:bg-muted/50">
+                <tr
+                  key={row.id}
+                  className={cn(
+                    "border-b last:border-0 hover:bg-muted/50",
+                    row.id === updatedTxn?.id && "bg-accent/70",
+                  )}
+                >
                   <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">
                     {formatDateInIst(row.occurredAt.toDate())}
                   </td>

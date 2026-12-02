@@ -230,11 +230,11 @@ export function TxnForm({ mode, categories, accounts, nowLocal, defaults, alertI
         {state.status === "ok" ? (
           <p className="text-sm text-primary">
             {state.message}
-            {state.id ? (
+            {state.id && mode === "create" ? (
               <>
                 {" "}
                 <Link href={`/ledger/${state.id}`} className="underline">
-                  Open
+                  View
                 </Link>
               </>
             ) : null}
