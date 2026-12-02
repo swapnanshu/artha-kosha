@@ -251,9 +251,15 @@ curl -s -H "Authorization: Bearer $CRON" https://arthakosha.vercel.app/api/cron/
 a fresh connection fills itself in over the next few hours.
 
 `GET /api/cron/reparse` replays the alerts still in the review queue through the
-current parser (same bearer secret, optional `?limit=`, capped at 200). Call it
-once after a parser change ships. It only adds rows for messages you have not
-already decided on and never rewrites an existing transaction.
+current parser (same bearer secret, optional `?limit=` for how many messages it
+may change, capped at 200). Call it once after a parser change ships. It only
+adds rows for messages you have not already decided on and never rewrites an
+existing transaction.
+
+The response ends with `complete`: `false` means the queue or the 60-second
+budget outlasted the call, so run it again until it answers `true`. An alert
+whose parse did not change is skipped, which is why one call walks past up to
+1000 messages instead of stopping at the first page.
 
 ## 7. Recurring mandates (IDBI home loan + attached insurance)
 

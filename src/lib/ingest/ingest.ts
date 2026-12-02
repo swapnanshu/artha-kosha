@@ -1,5 +1,10 @@
 import "server-only";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  Timestamp,
+  type DocumentSnapshot,
+  type Query,
+} from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { collections } from "@/lib/firestore/collections";
 import { applyStats, categoryKindLookup, contributionOf, type CategoryKindLookup } from "@/lib/firestore/stats";
@@ -676,61 +681,94 @@ export interface ReparseSummary {
   changed: number;
   created: number;
   failed: number;
+  /** True once the scan reached the end of the queue; false means call again. */
+  complete: boolean;
 }
+
+/** Bounded work per call: the route has 60 s, and one call may not finish. */
+const REPARSE_PAGE = 100;
+const REPARSE_SCAN_CAP = 1000;
+const REPARSE_BUDGET_MS = 45_000;
 
 /**
  * Replays the stored alert bodies through the current parser. Only messages the
  * owner has not decided on and that carry no ledger row are touched, so a
  * reparse can add money to the ledger but never rewrite a posted row.
+ *
+ * An alert whose parse does not change stays in the queue. A single page would
+ * therefore hand back the same first `limit` messages on every call and never
+ * reach what sits behind them, so the scan walks past unchanged alerts and stops
+ * only when it has changed `limit` of them, has looked at REPARSE_SCAN_CAP
+ * messages, or is close to the route's timeout.
  */
 export async function reparseAlerts(limit = 100): Promise<ReparseSummary> {
-  const summary: ReparseSummary = { scanned: 0, changed: 0, created: 0, failed: 0 };
+  const summary: ReparseSummary = { scanned: 0, changed: 0, created: 0, failed: 0, complete: false };
   const ctx = await loadIngestContext();
+  const startedAt = Date.now();
+  let cursor: DocumentSnapshot | null = null;
 
-  const snapshot = await collections
-    .rawAlerts()
-    .where("parseStatus", "in", ["parsed_incomplete", "unparsed"])
-    .orderBy("receivedAt", "asc")
-    .limit(limit)
-    .get();
+  while (
+    summary.changed < limit &&
+    summary.scanned < REPARSE_SCAN_CAP &&
+    Date.now() - startedAt < REPARSE_BUDGET_MS
+  ) {
+    let query: Query = collections
+      .rawAlerts()
+      .where("parseStatus", "in", ["parsed_incomplete", "unparsed"])
+      .orderBy("receivedAt", "asc")
+      .limit(REPARSE_PAGE);
+    if (cursor) query = query.startAfter(cursor);
 
-  for (const doc of snapshot.docs) {
-    summary.scanned += 1;
-    const alert = doc.data();
-    const receivedAt = alert.receivedAt.toDate();
-    const parsed = parseAlert({
-      from: alert.from,
-      subject: alert.subject ?? null,
-      body: alert.body,
-      receivedAt,
-    });
+    const snapshot = await query.get();
+    if (snapshot.empty) {
+      summary.complete = true;
+      break;
+    }
 
-    const unchanged =
-      parsed.parseStatus === alert.parseStatus &&
-      parsed.templateVersion === (alert.templateVersion ?? 0) &&
-      sameCandidate(alertCandidate(parsed), alert.candidate);
-    if (unchanged) continue;
+    for (const doc of snapshot.docs) {
+      summary.scanned += 1;
+      const alert = doc.data();
+      const receivedAt = alert.receivedAt.toDate();
+      const parsed = parseAlert({
+        from: alert.from,
+        subject: alert.subject ?? null,
+        body: alert.body,
+        receivedAt,
+      });
 
-    try {
-      const result = await ingestAlert(
-        {
-          sourceId: alert.sourceId,
-          kind: alert.sourceId === SMS_SOURCE_ID ? "sms" : "gmail",
-          externalId: alert.externalId,
-          from: alert.from,
-          subject: alert.subject ?? null,
-          body: alert.body,
-          receivedAt,
-        },
-        ctx,
-        { existingAlert: true },
-      );
-      await doc.ref.set(parsedFields(parsed), { merge: true });
-      summary.changed += 1;
-      if (result.outcome === "created") summary.created += 1;
-    } catch (error) {
-      summary.failed += 1;
-      console.error(`[reparse] alert ${doc.id} failed`, error);
+      const unchanged =
+        parsed.parseStatus === alert.parseStatus &&
+        parsed.templateVersion === (alert.templateVersion ?? 0) &&
+        sameCandidate(alertCandidate(parsed), alert.candidate);
+      if (unchanged) continue;
+
+      try {
+        const result = await ingestAlert(
+          {
+            sourceId: alert.sourceId,
+            kind: alert.sourceId === SMS_SOURCE_ID ? "sms" : "gmail",
+            externalId: alert.externalId,
+            from: alert.from,
+            subject: alert.subject ?? null,
+            body: alert.body,
+            receivedAt,
+          },
+          ctx,
+          { existingAlert: true },
+        );
+        await doc.ref.set(parsedFields(parsed), { merge: true });
+        summary.changed += 1;
+        if (result.outcome === "created") summary.created += 1;
+      } catch (error) {
+        summary.failed += 1;
+        console.error(`[reparse] alert ${doc.id} failed`, error);
+      }
+    }
+
+    cursor = snapshot.docs[snapshot.docs.length - 1] ?? cursor;
+    if (snapshot.size < REPARSE_PAGE) {
+      summary.complete = true;
+      break;
     }
   }
 
