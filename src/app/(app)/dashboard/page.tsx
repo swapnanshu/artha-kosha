@@ -2,24 +2,43 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { collections } from "@/lib/firestore/collections";
 import { getMonthStats } from "@/lib/firestore/stats";
-import { listAccountsWithSpend } from "@/lib/queries/accounts";
+import { listAccountsWithSpend, type AccountWithSpend } from "@/lib/queries/accounts";
 import { recalcMonthAction } from "@/app/actions/txn";
 import { Button } from "@/components/ui/button";
-import { formatDateInIst, formatYearMonth, yearMonthInIst } from "@/lib/dates";
+import {
+  formatDateInIst,
+  formatDateTimeInIst,
+  formatYearMonth,
+  yearMonthInIst,
+} from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import { paymentModeLabel } from "@/lib/labels";
+import type { Source } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
 
-function previousMonth(yearMonth: string): string {
+const SOURCE_SLOTS = [
+  { id: "gmail-primary", label: "Gmail inbox 1" },
+  { id: "gmail-secondary", label: "Gmail inbox 2" },
+  { id: "sms-phone", label: "Phone SMS" },
+];
+
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function first(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0]?.trim() ?? "";
+  return value?.trim() ?? "";
+}
+
+/** '2026-11' shifted by whole months; document ids sort as dates. */
+function shiftMonth(yearMonth: string, delta: number): string {
   const [year, month] = yearMonth.split("-").map(Number);
-  const safeYear = year ?? 2026;
-  const safeMonth = month ?? 1;
-  return safeMonth === 1
-    ? `${safeYear - 1}-12`
-    : `${safeYear}-${String(safeMonth - 1).padStart(2, "0")}`;
+  const shifted = new Date(Date.UTC(year ?? 2026, (month ?? 1) - 1 + delta, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 function change(now: number, before: number): string {
@@ -28,20 +47,48 @@ function change(now: number, before: number): string {
   return `${percent > 0 ? "+" : ""}${percent}% vs last month`;
 }
 
-export default async function DashboardPage() {
-  const month = yearMonthInIst(new Date());
-  const previous = previousMonth(month);
+/** A true total of what the parser could not turn into a row. Null if it fails. */
+async function countPending(): Promise<number | null> {
+  try {
+    const snapshot = await collections
+      .rawAlerts()
+      .where("parseStatus", "in", ["parsed_incomplete", "unparsed"])
+      .count()
+      .get();
+    return snapshot.data().count;
+  } catch (error) {
+    console.error("[dashboard] pending count failed", error);
+    return null;
+  }
+}
 
-  const [stats, prev, recentSnap, categoriesSnap, accounts] = await Promise.all([
-    getMonthStats(month),
-    getMonthStats(previous),
-    collections.txn().where("yearMonth", "==", month).orderBy("occurredAt", "desc").limit(6).get(),
-    collections.categories().orderBy("sortOrder", "asc").get(),
-    listAccountsWithSpend(),
-  ]);
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
+  const currentMonth = yearMonthInIst(new Date());
+  const requested = first(params.month);
+  // A month in the future has nothing to show and no next page; clamp to now.
+  const month =
+    MONTH_PATTERN.test(requested) && requested <= currentMonth ? requested : currentMonth;
+  const isCurrentMonth = month === currentMonth;
+  const previous = shiftMonth(month, -1);
+  const next = shiftMonth(month, 1);
+
+  const [stats, prev, recentSnap, categoriesSnap, accounts, sourcesSnap, pending] =
+    await Promise.all([
+      getMonthStats(month),
+      getMonthStats(previous),
+      collections.txn().where("yearMonth", "==", month).orderBy("occurredAt", "desc").limit(6).get(),
+      collections.categories().orderBy("sortOrder", "asc").get(),
+      isCurrentMonth ? listAccountsWithSpend() : Promise.resolve([] as AccountWithSpend[]),
+      collections.sources().get(),
+      countPending(),
+    ]);
 
   const categoryName = new Map(categoriesSnap.docs.map((doc) => [doc.id, doc.data().name]));
   const recent = recentSnap.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+  const sources = new Map<string, Source>(
+    sourcesSnap.docs.map((doc) => [doc.id, doc.data() as Source]),
+  );
 
   const outflow = stats.outflowLivingPaise + stats.outflowInvestmentPaise;
   const surplus = stats.inflowPaise - outflow;
@@ -83,10 +130,27 @@ export default async function DashboardPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{formatYearMonth(month)}</h1>
           <p className="text-sm text-muted-foreground">
-            {stats.txnCount} transactions · computed in Asia/Kolkata · manual entries only so far
+            {stats.txnCount} transactions · computed in Asia/Kolkata
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/dashboard?month=${previous}`} aria-label={`Previous month, ${formatYearMonth(previous)}`}>
+              ←
+            </Link>
+          </Button>
+          {month < currentMonth ? (
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/dashboard?month=${next}`} aria-label={`Next month, ${formatYearMonth(next)}`}>
+                →
+              </Link>
+            </Button>
+          ) : null}
+          {!isCurrentMonth ? (
+            <Link href="/dashboard" className="px-1 text-xs text-muted-foreground underline">
+              This month
+            </Link>
+          ) : null}
           <Button asChild size="sm">
             <Link href="/ledger">Quick add</Link>
           </Button>
@@ -115,12 +179,17 @@ export default async function DashboardPage() {
         <section className="rounded-[var(--radius)] border bg-card p-4 lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Spend by category</h2>
-            <Link href="/ledger" className="text-xs text-muted-foreground underline">
+            <Link
+              href={`/ledger?month=${month}`}
+              className="text-xs text-muted-foreground underline"
+            >
               Ledger
             </Link>
           </div>
           {categoryRows.length === 0 ? (
-            <p className="mt-6 text-sm text-muted-foreground">No spend recorded this month yet.</p>
+            <p className="mt-6 text-sm text-muted-foreground">
+              No spend recorded in {formatYearMonth(month)}.
+            </p>
           ) : (
             <ul className="mt-4 space-y-2.5">
               {categoryRows.map(([id, paise]) => (
@@ -162,13 +231,18 @@ export default async function DashboardPage() {
         <section className="rounded-[var(--radius)] border bg-card p-4 lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Latest transactions</h2>
-            <Link href="/ledger" className="text-xs text-muted-foreground underline">
+            <Link
+              href={`/ledger?month=${month}`}
+              className="text-xs text-muted-foreground underline"
+            >
               All
             </Link>
           </div>
           {recent.length === 0 ? (
             <p className="mt-6 text-sm text-muted-foreground">
-              Nothing yet — add your first entry from the ledger.
+              {isCurrentMonth
+                ? "Nothing yet — add your first entry from the ledger."
+                : `Nothing recorded in ${formatYearMonth(month)}.`}
             </p>
           ) : (
             <ul className="mt-3 divide-y">
@@ -199,41 +273,92 @@ export default async function DashboardPage() {
 
         <section className="space-y-3">
           <div className="rounded-[var(--radius)] border bg-card p-4">
-            <h2 className="text-sm font-medium">Cards</h2>
-            {cardAccounts.length === 0 ? (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No credit cards yet. <Link href="/accounts" className="underline">Add one</Link>.
-              </p>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">Needs review</h2>
+              <Link href="/sources" className="text-xs text-muted-foreground underline">
+                All messages
+              </Link>
+            </div>
+            {pending === null ? (
+              <p className="mt-3 text-sm text-muted-foreground">Count unavailable right now.</p>
+            ) : pending === 0 ? (
+              <p className="mt-3 text-sm text-muted-foreground">Nothing waiting.</p>
             ) : (
-              <ul className="mt-3 space-y-3 text-sm">
-                {cardAccounts.map((account) => (
-                  <li key={account.id}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span>{account.name}</span>
-                      <span className="font-medium">{formatPaise(account.cycleSpendPaise)}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {account.cycle} · due day {account.dueDay ?? "—"}
-                    </p>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <p className="mt-2 text-2xl font-semibold">{pending}</p>
+                <p className="text-xs text-muted-foreground">
+                  {pending === 1 ? "message" : "messages"} the parser could not turn into a row
+                </p>
+                <Link href="/sources" className="mt-2 inline-block text-xs underline">
+                  Review them →
+                </Link>
+              </>
             )}
           </div>
 
           <div className="rounded-[var(--radius)] border bg-card p-4">
             <h2 className="text-sm font-medium">Sources</h2>
-            <ul className="mt-3 space-y-2 text-sm">
-              {["Gmail #1", "Gmail #2", "SMS"].map((source) => (
-                <li key={source} className="flex items-center justify-between gap-2">
-                  <span>{source}</span>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                    not connected
-                  </span>
-                </li>
-              ))}
+            <ul className="mt-3 space-y-2.5 text-sm">
+              {SOURCE_SLOTS.map((slot) => {
+                const source = sources.get(slot.id);
+                // Gmail is connected only while a sealed refresh token exists; the
+                // SMS source appears the first time the phone forwards something.
+                const connected = slot.id === "sms-phone" ? Boolean(source) : Boolean(source?.gmail);
+                return (
+                  <li key={slot.id}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{slot.label}</span>
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-xs",
+                          connected
+                            ? "bg-accent text-primary"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {connected ? "connected" : "not connected"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {source?.lastSyncedAt
+                        ? `last synced ${formatDateTimeInIst(source.lastSyncedAt.toDate())}`
+                        : connected
+                          ? "not synced yet"
+                          : "connect from Sources"}
+                    </p>
+                    {source?.lastError ? (
+                      <p className="mt-1 text-xs text-danger">{source.lastError}</p>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </div>
+
+          {isCurrentMonth ? (
+            <div className="rounded-[var(--radius)] border bg-card p-4">
+              <h2 className="text-sm font-medium">Cards</h2>
+              {cardAccounts.length === 0 ? (
+                <p className="mt-3 text-sm text-muted-foreground">
+                  No credit cards yet. <Link href="/accounts" className="underline">Add one</Link>.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-3 text-sm">
+                  {cardAccounts.map((account) => (
+                    <li key={account.id}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{account.name}</span>
+                        <span className="font-medium">{formatPaise(account.cycleSpendPaise)}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {account.cycle} · due day {account.dueDay ?? "—"}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </section>
       </div>
     </div>
