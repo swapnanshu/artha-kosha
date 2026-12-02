@@ -90,7 +90,11 @@ export function TxnForm({ mode, categories, accounts, nowLocal, defaults, alertI
     amountRef.current?.focus();
   }, [mode, state]);
 
-  const defaultCategory = defaults?.categoryId ?? categories.find((c) => c.kind === "expense")?.id ?? "";
+  // A row that already exists (edit, or a message being reviewed) keeps its own
+  // category; null there means Uncategorised, not whatever category sorts first.
+  const defaultCategory = defaults
+    ? (defaults.categoryId ?? "")
+    : (categories.find((c) => c.kind === "expense")?.id ?? "");
   const defaultAccount = defaults?.accountId ?? accounts[0]?.id ?? "";
 
   return (
