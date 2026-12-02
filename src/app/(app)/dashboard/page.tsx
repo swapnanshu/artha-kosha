@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { collections } from "@/lib/firestore/collections";
-import { getMonthStats } from "@/lib/firestore/stats";
+import { getMonthStats, recentMonths } from "@/lib/firestore/stats";
 import { listAccountsWithSpend, type AccountWithSpend } from "@/lib/queries/accounts";
 import { recalcMonthAction } from "@/app/actions/txn";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import {
   formatYearMonth,
   yearMonthInIst,
 } from "@/lib/dates";
-import { formatPaise } from "@/lib/money";
+import { formatPaise, formatPaiseCompact } from "@/lib/money";
 import { paymentModeLabel } from "@/lib/labels";
 import type { Source } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -73,10 +73,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const previous = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
 
-  const [stats, prev, recentSnap, categoriesSnap, accounts, sourcesSnap, pending] =
+  const [stats, prev, trendDocs, recentSnap, categoriesSnap, accounts, sourcesSnap, pending] =
     await Promise.all([
       getMonthStats(month),
       getMonthStats(previous),
+      recentMonths(12, month),
       collections.txn().where("yearMonth", "==", month).orderBy("occurredAt", "desc").limit(6).get(),
       collections.categories().orderBy("sortOrder", "asc").get(),
       isCurrentMonth ? listAccountsWithSpend() : Promise.resolve([] as AccountWithSpend[]),
@@ -92,6 +93,27 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   const outflow = stats.outflowLivingPaise + stats.outflowInvestmentPaise;
   const surplus = stats.inflowPaise - outflow;
+
+  // A gap month has no stats document at all, so the window comes from the
+  // calendar and a missing entry is a real zero.
+  const trendStart = shiftMonth(month, -5);
+  const statsByMonth = new Map(trendDocs.map((entry) => [entry.yearMonth, entry.stats]));
+  const trend = Array.from({ length: 6 }, (_, index) => shiftMonth(trendStart, index)).map(
+    (yearMonth) => {
+      const monthStats = statsByMonth.get(yearMonth);
+      const inflow = monthStats?.inflowPaise ?? 0;
+      const trendOutflow =
+        (monthStats?.outflowLivingPaise ?? 0) + (monthStats?.outflowInvestmentPaise ?? 0);
+      return {
+        yearMonth,
+        inflow,
+        outflow: trendOutflow,
+        net: inflow - trendOutflow,
+        count: monthStats?.txnCount ?? 0,
+      };
+    },
+  );
+  const peakOutflow = Math.max(...trend.map((row) => row.outflow));
 
   const cards = [
     { label: "Inflow", paise: stats.inflowPaise, note: change(stats.inflowPaise, prev.inflowPaise) },
@@ -174,6 +196,48 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </div>
         ))}
       </div>
+
+      <section className="rounded-[var(--radius)] border bg-card p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-medium">Last six months</h2>
+          <span className="text-xs text-muted-foreground">
+            net kept each month · bar is total outflow
+          </span>
+        </div>
+        <ol className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+          {trend.map((row) => (
+            <li key={row.yearMonth}>
+              <Link
+                href={`/dashboard?month=${row.yearMonth}`}
+                aria-current={row.yearMonth === month ? "page" : undefined}
+                title={`${formatPaise(row.inflow)} in · ${formatPaise(row.outflow)} out · ${row.count} transactions`}
+                className={cn(
+                  "block rounded-md border p-2 hover:opacity-80",
+                  row.yearMonth === month ? "border-primary bg-accent" : "bg-muted",
+                )}
+              >
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  {formatYearMonth(row.yearMonth)}
+                </p>
+                <p className={cn("mt-1 text-sm font-semibold", row.net < 0 ? "text-danger" : "")}>
+                  {formatPaiseCompact(row.net)}
+                </p>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-background">
+                  <div
+                    className="h-full rounded-full bg-primary"
+                    style={{
+                      width: `${peakOutflow > 0 ? Math.round((row.outflow / peakOutflow) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  in {formatPaiseCompact(row.inflow)} · out {formatPaiseCompact(row.outflow)}
+                </p>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       <div className="grid gap-3 lg:grid-cols-3">
         <section className="rounded-[var(--radius)] border bg-card p-4 lg:col-span-2">

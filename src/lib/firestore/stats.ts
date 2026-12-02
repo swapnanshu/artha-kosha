@@ -201,15 +201,19 @@ export async function recomputeMonth(yearMonth: string): Promise<MonthStats> {
   return stats;
 }
 
-/** Newest months first, by document id ('2026-11' sorts as a date string). */
+/**
+ * Newest months first, by document id ('2026-11' sorts as a date string).
+ * `until` caps the range at one month, so a page can ask for the months ending
+ * at the one it shows. A month with no rows has no document and is simply
+ * absent, which a caller reading a fixed window must treat as zero.
+ */
 export async function recentMonths(
   limit: number,
+  until?: string,
 ): Promise<Array<{ yearMonth: string; stats: MonthStats }>> {
-  const snapshot = await collections
-    .statsMonths()
-    .orderBy(FieldPath.documentId(), "desc")
-    .limit(limit)
-    .get();
+  let query = collections.statsMonths().orderBy(FieldPath.documentId(), "desc");
+  if (until) query = query.where(FieldPath.documentId(), "<=", until);
+  const snapshot = await query.limit(limit).get();
   return snapshot.docs.map((doc) => ({
     yearMonth: doc.id,
     stats: normalizeStats(doc.data()),
