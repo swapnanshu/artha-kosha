@@ -1,6 +1,5 @@
 import "server-only";
 import {
-  FieldPath,
   FieldValue,
   Timestamp,
   type Transaction,
@@ -201,21 +200,31 @@ export async function recomputeMonth(yearMonth: string): Promise<MonthStats> {
   return stats;
 }
 
+/** '2026-11' shifted by whole months; document ids sort as dates. */
+function shiftMonthId(yearMonth: string, delta: number): string {
+  const [year, month] = yearMonth.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1 + delta, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
 /**
- * Newest months first, by document id ('2026-11' sorts as a date string).
- * `until` caps the range at one month, so a page can ask for the months ending
- * at the one it shows. A month with no rows has no document and is simply
+ * The stats documents for the `limit` calendar months ending at `until`,
+ * newest first. A month the ledger never wrote has no document and is simply
  * absent, which a caller reading a fixed window must treat as zero.
+ *
+ * Point reads, not a query: ordering the collection by document id descending
+ * while filtering on document id needs a composite index that an existing
+ * project does not have, and the app must not 500 waiting for one. Twelve ids
+ * are also cheaper to read than the collection is to scan.
  */
 export async function recentMonths(
   limit: number,
-  until?: string,
+  until: string,
 ): Promise<Array<{ yearMonth: string; stats: MonthStats }>> {
-  let query = collections.statsMonths().orderBy(FieldPath.documentId(), "desc");
-  if (until) query = query.where(FieldPath.documentId(), "<=", until);
-  const snapshot = await query.limit(limit).get();
-  return snapshot.docs.map((doc) => ({
-    yearMonth: doc.id,
-    stats: normalizeStats(doc.data()),
-  }));
+  const collection = collections.statsMonths();
+  const ids = Array.from({ length: limit }, (_, index) => shiftMonthId(until, -index));
+  const snapshots = await collection.firestore.getAll(...ids.map((id) => collection.doc(id)));
+  return snapshots
+    .filter((snapshot) => snapshot.exists)
+    .map((snapshot) => ({ yearMonth: snapshot.id, stats: normalizeStats(snapshot.data()) }));
 }
