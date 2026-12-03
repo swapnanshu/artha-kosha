@@ -12,6 +12,7 @@
     "test": "bun test tests/unit",
     "test:watch": "bun test --watch tests/unit",
     "test:coverage": "bun test --coverage tests/unit",
+    "test:emulator": "bun --conditions=react-server test --concurrency=1 tests/emulator",
     "verify": "bun run typecheck && bun run lint && bun run test && bun run build",
     "format": "prettier --write .",
     "emulator": "bunx firebase-tools emulators:start --project artha-kosha-dev",

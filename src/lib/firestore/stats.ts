@@ -140,12 +140,10 @@ export async function recomputeMonth(yearMonth: string): Promise<MonthStats> {
 
   const total = emptyDelta();
   let scanned = 0;
-  let cursor: { millis: number; id: string } | null = null;
+  let lastDoc: QueryDocumentSnapshot<Txn> | null = null;
 
   for (;;) {
-    const query: Query<Txn> = cursor
-      ? page.startAfter(Timestamp.fromMillis(cursor.millis), cursor.id)
-      : page;
+    const query: Query<Txn> = lastDoc ? page.startAfter(lastDoc) : page;
     const snapshot: QuerySnapshot<Txn> = await query.get();
 
     for (const doc of snapshot.docs) {
@@ -160,7 +158,7 @@ export async function recomputeMonth(yearMonth: string): Promise<MonthStats> {
 
     const last: QueryDocumentSnapshot<Txn> | undefined = snapshot.docs.at(-1);
     if (snapshot.docs.length < RECOMPUTE_PAGE || !last) break;
-    cursor = { millis: last.data().occurredAt.toMillis(), id: last.id };
+    lastDoc = last;
   }
 
   const stats: MonthStats = { ...total, recomputedAt: Timestamp.now() };
