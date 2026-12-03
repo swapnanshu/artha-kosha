@@ -9,6 +9,10 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "bun test tests/unit",
+    "test:watch": "bun test --watch tests/unit",
+    "test:coverage": "bun test --coverage tests/unit",
+    "verify": "bun run typecheck && bun run lint && bun run test && bun run build",
     "format": "prettier --write .",
     "emulator": "bunx firebase-tools emulators:start --project artha-kosha-dev",
     "seed": "bun scripts/seed-emulator.ts",
@@ -32,6 +36,7 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
     "@tailwindcss/postcss": "^4.1.14",
+    "@types/bun": "^1.4.5",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",

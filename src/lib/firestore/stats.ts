@@ -2,16 +2,29 @@ import "server-only";
 import {
   FieldValue,
   Timestamp,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
   type Transaction,
   type WriteBatch,
 } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
+import {
+  UNCATEGORISED,
+  addDelta,
+  contributionOf,
+  deltaFields,
+  emptyDelta,
+  isEmptyDelta,
+  type CategoryKindLookup,
+  type StatsDelta,
+} from "@/lib/stats-math";
 import type { CategoryKind, MonthStats, Txn } from "@/lib/types";
 
-/** A real key, never a null case: the ledger groups "no category" under it. */
-export const UNCATEGORISED = "uncategorised";
-
-export type CategoryKindLookup = (categoryId: string | null) => CategoryKind;
+// The arithmetic lives in a pure module so `bun test` can cover it without
+// Firestore; these re-exports keep every existing import working.
+export { UNCATEGORISED, addDelta, contributionOf, deltaFields, emptyDelta, isEmptyDelta };
+export type { CategoryKindLookup, StatsDelta };
 
 /** One read of the 12 system categories per request; no cache to invalidate. */
 export async function categoryKindLookup(): Promise<CategoryKindLookup> {
@@ -23,120 +36,40 @@ export async function categoryKindLookup(): Promise<CategoryKindLookup> {
   return (categoryId) => (categoryId ? (kinds.get(categoryId) ?? "expense") : "uncategorised");
 }
 
-export interface StatsDelta {
-  inflowPaise: number;
-  outflowLivingPaise: number;
-  outflowInvestmentPaise: number;
-  txnCount: number;
-  byCategory: Record<string, number>;
-  byMode: Record<string, number>;
-}
-
-export function emptyDelta(): StatsDelta {
-  return {
-    inflowPaise: 0,
-    outflowLivingPaise: 0,
-    outflowInvestmentPaise: 0,
-    txnCount: 0,
-    byCategory: {},
-    byMode: {},
-  };
-}
-
-function bump(map: Record<string, number>, key: string, amount: number): void {
-  map[key] = (map[key] ?? 0) + amount;
-}
-
-/**
- * What one live txn adds to its month. Transfers (own-account moves and
- * credit-card bill payments) are counted in the ledger but never as inflow or
- * outflow, because that money never left the owner.
- */
-export function contributionOf(txn: Txn, kindOf: CategoryKindLookup): StatsDelta {
-  const delta = emptyDelta();
-  const kind = kindOf(txn.categoryId);
-  if (kind === "transfer") return delta;
-
-  delta.txnCount = 1;
-  if (txn.direction === "credit") {
-    delta.inflowPaise += txn.amountPaise;
-  } else if (kind === "investment") {
-    delta.outflowInvestmentPaise += txn.amountPaise;
-  } else {
-    delta.outflowLivingPaise += txn.amountPaise;
-  }
-
-  const splits = Array.isArray(txn.splits) ? txn.splits : [];
-  const lines =
-    splits.length > 0
-      ? splits
-      : [
-          {
-            amountPaise: txn.amountPaise,
-            categoryId: txn.categoryId ?? UNCATEGORISED,
-            notes: null,
-          },
-        ];
-  for (const line of lines) {
-    bump(delta.byCategory, line.categoryId || UNCATEGORISED, line.amountPaise);
-  }
-  bump(delta.byMode, txn.paymentMode, txn.amountPaise);
-  return delta;
-}
-
-export function addDelta(target: StatsDelta, delta: StatsDelta, sign: 1 | -1): void {
-  target.inflowPaise += sign * delta.inflowPaise;
-  target.outflowLivingPaise += sign * delta.outflowLivingPaise;
-  target.outflowInvestmentPaise += sign * delta.outflowInvestmentPaise;
-  target.txnCount += sign * delta.txnCount;
-  for (const [key, value] of Object.entries(delta.byCategory)) {
-    bump(target.byCategory, key, sign * value);
-  }
-  for (const [key, value] of Object.entries(delta.byMode)) {
-    bump(target.byMode, key, sign * value);
-  }
-}
-
-function isEmpty(delta: StatsDelta): boolean {
-  return (
-    delta.inflowPaise === 0 &&
-    delta.outflowLivingPaise === 0 &&
-    delta.outflowInvestmentPaise === 0 &&
-    delta.txnCount === 0 &&
-    Object.keys(delta.byCategory).length === 0 &&
-    Object.keys(delta.byMode).length === 0
-  );
-}
-
 /**
  * Field-path increments for one month document. Every write stamps
  * `recomputedAt`, so the counters are always known-current; a document that
  * does not exist yet is a different case (see `getMonthStats`).
  */
-function deltaFields(delta: StatsDelta, sign: 1 | -1): Record<string, unknown> {
+function incrementFields(delta: StatsDelta, sign: 1 | -1): Record<string, unknown> {
+  const plain = deltaFields(delta, sign);
   const fields: Record<string, unknown> = { recomputedAt: FieldValue.serverTimestamp() };
-  if (delta.inflowPaise !== 0) fields.inflowPaise = FieldValue.increment(sign * delta.inflowPaise);
-  if (delta.outflowLivingPaise !== 0) {
-    fields.outflowLivingPaise = FieldValue.increment(sign * delta.outflowLivingPaise);
+  if (plain.inflowPaise !== undefined) fields.inflowPaise = FieldValue.increment(plain.inflowPaise);
+  if (plain.outflowLivingPaise !== undefined) {
+    fields.outflowLivingPaise = FieldValue.increment(plain.outflowLivingPaise);
   }
-  if (delta.outflowInvestmentPaise !== 0) {
-    fields.outflowInvestmentPaise = FieldValue.increment(sign * delta.outflowInvestmentPaise);
+  if (plain.outflowInvestmentPaise !== undefined) {
+    fields.outflowInvestmentPaise = FieldValue.increment(plain.outflowInvestmentPaise);
   }
-  if (delta.txnCount !== 0) fields.txnCount = FieldValue.increment(sign * delta.txnCount);
+  if (plain.txnCount !== undefined) fields.txnCount = FieldValue.increment(plain.txnCount);
 
   // Nested maps, not dotted keys: `set()` treats "a.b" as one literal field
   // name, while a nested object merges recursively under { merge: true }.
-  const byCategory: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(delta.byCategory)) {
-    if (value !== 0) byCategory[key] = FieldValue.increment(sign * value);
+  if (plain.byCategory) {
+    const byCategory: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(plain.byCategory)) {
+      byCategory[key] = FieldValue.increment(value);
+    }
+    fields.byCategory = byCategory;
   }
-  if (Object.keys(byCategory).length > 0) fields.byCategory = byCategory;
 
-  const byMode: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(delta.byMode)) {
-    if (value !== 0) byMode[key] = FieldValue.increment(sign * value);
+  if (plain.byMode) {
+    const byMode: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(plain.byMode)) {
+      byMode[key] = FieldValue.increment(value);
+    }
+    fields.byMode = byMode;
   }
-  if (Object.keys(byMode).length > 0) fields.byMode = byMode;
 
   return fields;
 }
@@ -148,10 +81,10 @@ export function applyStats(
   delta: StatsDelta,
   sign: 1 | -1,
 ): void {
-  if (isEmpty(delta)) return;
+  if (isEmptyDelta(delta)) return;
 
   const ref = collections.statsMonths().doc(yearMonth);
-  const fields = deltaFields(delta, sign);
+  const fields = incrementFields(delta, sign);
 
   // Transaction.set and WriteBatch.set are separate overload sets that TS will
   // not unify through a union, so the call is made through one shared shape.
@@ -185,14 +118,49 @@ export async function getMonthStats(yearMonth: string): Promise<MonthStats> {
   return normalizeStats(snapshot.data());
 }
 
-/** The repair path: sum the month's live txns from scratch. */
+const RECOMPUTE_PAGE = 500;
+/** A month larger than this is a data error, not something to aggregate quietly. */
+const RECOMPUTE_CAP = 20_000;
+
+/**
+ * The repair path: sum the month's live txns from scratch, page by page.
+ *
+ * A single `limit(5000)` would silently truncate a large month and then write
+ * the short total as if it were the truth. This walks the existing
+ * `yearMonth + occurredAt` index with a cursor, sums in the same pass, and
+ * refuses to write anything if the month is larger than the cap.
+ */
 export async function recomputeMonth(yearMonth: string): Promise<MonthStats> {
   const kindOf = await categoryKindLookup();
-  const snapshot = await collections.txn().where("yearMonth", "==", yearMonth).limit(5000).get();
+  const page: Query<Txn> = collections
+    .txn()
+    .where("yearMonth", "==", yearMonth)
+    .orderBy("occurredAt")
+    .limit(RECOMPUTE_PAGE);
 
   const total = emptyDelta();
-  for (const doc of snapshot.docs) {
-    addDelta(total, contributionOf(doc.data(), kindOf), 1);
+  let scanned = 0;
+  let cursor: { millis: number; id: string } | null = null;
+
+  for (;;) {
+    const query: Query<Txn> = cursor
+      ? page.startAfter(Timestamp.fromMillis(cursor.millis), cursor.id)
+      : page;
+    const snapshot: QuerySnapshot<Txn> = await query.get();
+
+    for (const doc of snapshot.docs) {
+      addDelta(total, contributionOf(doc.data(), kindOf), 1);
+    }
+    scanned += snapshot.docs.length;
+    if (scanned > RECOMPUTE_CAP) {
+      throw new Error(
+        `Month ${yearMonth} has more than ${RECOMPUTE_CAP} transactions; refusing to write a truncated total.`,
+      );
+    }
+
+    const last: QueryDocumentSnapshot<Txn> | undefined = snapshot.docs.at(-1);
+    if (snapshot.docs.length < RECOMPUTE_PAGE || !last) break;
+    cursor = { millis: last.data().occurredAt.toMillis(), id: last.id };
   }
 
   const stats: MonthStats = { ...total, recomputedAt: Timestamp.now() };
