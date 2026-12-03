@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { requireOwner } from "@/lib/auth/verify-owner";
 import { adminDb } from "@/lib/firebase/admin";
+import { auditWrite } from "@/lib/firestore/audit";
 import { collections } from "@/lib/firestore/collections";
 import { disconnectGmail, syncAllSources } from "@/lib/ingest/gmail";
 import { senderKey } from "@/lib/ingest/recurring";
@@ -60,14 +61,33 @@ export async function disconnectSourceAction(formData: FormData): Promise<void> 
  * length of the page that happened to be loaded.
  */
 export async function dismissAlertAction(formData: FormData): Promise<void> {
-  await requireOwner();
+  const session = await requireOwner();
   const id = formData.get("id");
   if (typeof id !== "string" || id.length === 0) return;
 
-  await collections.rawAlerts().doc(id).set(
+  const ref = collections.rawAlerts().doc(id);
+  const snapshot = await ref.get();
+  const alert = snapshot.exists ? (snapshot.data() as RawAlert) : null;
+
+  const batch = adminDb().batch();
+  batch.set(
+    ref,
     { parseStatus: "ignored", reviewedAt: Timestamp.now() } as unknown as RawAlert,
     { merge: true },
   );
+  // Never the body: the sender and a short subject are enough to explain it.
+  auditWrite(batch, {
+    actor: session.email,
+    action: "alert.dismiss",
+    before: alert ? { parseStatus: alert.parseStatus } : null,
+    after: {
+      id,
+      from: alert?.from ?? null,
+      subject: alert?.subject ? alert.subject.slice(0, 80) : null,
+    },
+  });
+  await batch.commit();
+
   revalidatePath("/sources");
   revalidatePath("/ledger");
 }
@@ -135,10 +155,19 @@ export async function ignoreSenderAction(formData: FormData): Promise<void> {
 
 /** Undo an ignore rule. Messages already dismissed stay dismissed. */
 export async function restoreSenderAction(formData: FormData): Promise<void> {
-  await requireOwner();
+  const session = await requireOwner();
   const id = formData.get("id");
   if (typeof id !== "string" || id.length === 0) return;
 
-  await collections.ignoredSenders().doc(id).delete();
+  const batch = adminDb().batch();
+  batch.delete(collections.ignoredSenders().doc(id));
+  auditWrite(batch, {
+    actor: session.email,
+    action: "alert.sender_restore",
+    before: null,
+    after: { sender: id },
+  });
+  await batch.commit();
+
   revalidatePath("/sources");
 }
