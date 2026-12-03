@@ -661,6 +661,8 @@ jobs:
 
 ---
 
+**M0 status (2026-12-03).** Landed: T1, T3, T4, T5, T6, T7, T8, T9, T11 (T10 was already recorded above). `bun run typecheck`, `bun run lint`, `bun run test` (43 tests) and `bun run build` pass on the branch. **Still open:** T2 — the golden fixtures copy real bank mail, and this plan requires the owner to confirm the redacted bodies before they are committed; run the export with the owner present. The emulator-backed checks inside T4, T5, T6 and T7 (split/unsplit round trip, the five audit rows, the 1,200-row recompute) are written as acceptance criteria but not as code, because the Firestore emulator needs a JDK that this machine does not have; the `tests/emulator/` suite stays empty until then.
+
 ## 8. Milestone M1 — Statement truth (cards + backups)
 
 **Goal.** Answer the two questions a card owner asks every month — *how much of my limit is used and when is it due* — and make the data recoverable.
