@@ -16,9 +16,13 @@ export const paymentModeSchema = z.enum([
 
 export const accountKindSchema = z.enum(["bank", "wallet", "credit_card", "debit_card", "cash"]);
 
-/** Quick-add input. Amounts arrive in rupees from the form, paise after parse. */
+/**
+ * Quick-add input. Amounts are normalized to integer paise before this schema
+ * sees them; it checks finiteness and range only, never integrality, because
+ * two decimals is the owner's rule and paise is the encoding.
+ */
 export const txnInputSchema = z.object({
-  amountPaise: z.number().int().positive().max(1_00_00_00_000_00),
+  amountPaise: z.number().finite().positive().max(1_00_00_00_000_00),
   direction: directionSchema,
   categoryId: z.string().min(1).nullable(),
   accountId: z.string().min(1).nullable(),
@@ -45,7 +49,7 @@ export const accountInputSchema = z.object({
     .regex(/^\d{4}$/)
     .nullable()
     .default(null),
-  creditLimitPaise: z.number().int().nonnegative().nullable().default(null),
+  creditLimitPaise: z.number().finite().nonnegative().nullable().default(null),
   statementDay: z.number().int().min(1).max(31).nullable().default(null),
   dueDay: z.number().int().min(1).max(31).nullable().default(null),
 });
