@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { saveSplitsAction } from "@/app/actions/txn";
+import { clearSplitsAction, saveSplitsAction } from "@/app/actions/txn";
 import { Button } from "@/components/ui/button";
 import { idleForm, type FormState } from "@/lib/form-state";
 import type { CategoryOption } from "@/components/txn-form";
@@ -14,6 +14,40 @@ interface Row {
 
 const input =
   "h-9 w-full rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary";
+
+/**
+ * A split can be taken off again, but only deliberately: the disclosure says
+ * what will happen to the row's category, and the amount is never touched.
+ */
+export function RemoveSplit({ id }: { id: string }) {
+  const [state, formAction, pending] = useActionState<FormState, FormData>(
+    clearSplitsAction,
+    idleForm,
+  );
+
+  return (
+    <details className="mt-4 rounded-md border bg-background/60 px-3 py-2">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+        Remove split
+      </summary>
+      <p className="mt-2 text-xs text-muted-foreground">
+        The transaction keeps its amount and goes back to counting under its primary category.
+      </p>
+      <form action={formAction} className="mt-2 flex flex-wrap items-center gap-3">
+        <input type="hidden" name="id" value={id} />
+        <Button type="submit" variant="outline" size="sm" disabled={pending}>
+          {pending ? "Removing…" : "Remove split"}
+        </Button>
+        {state.status === "error" ? (
+          <p role="alert" className="text-sm text-danger">
+            {state.message}
+          </p>
+        ) : null}
+        {state.status === "ok" ? <p className="text-sm text-primary">{state.message}</p> : null}
+      </form>
+    </details>
+  );
+}
 
 export function SplitEditor({
   id,

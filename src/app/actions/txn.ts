@@ -6,7 +6,7 @@ import { requireOwner } from "@/lib/auth/verify-owner";
 import { parseIstDateTime, yearMonthInIst } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { txnInputSchema } from "@/lib/schemas";
-import { createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
+import { clearSplits, createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
 import { collections } from "@/lib/firestore/collections";
 import { unmergeAlert } from "@/lib/firestore/unmerge";
 import { recomputeMonth } from "@/lib/firestore/stats";
@@ -198,6 +198,22 @@ export async function saveSplitsAction(_prev: FormState, formData: FormData): Pr
     refresh();
     revalidatePath(`/ledger/${id}`);
     return { status: "ok", message: `Split into ${splits.length} lines.` };
+  } catch (error) {
+    return { status: "error", message: messageOf(error) };
+  }
+}
+
+/** Remove a split so the row counts under its primary category again. */
+export async function clearSplitsAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const session = await requireOwner();
+  const id = field(formData, "id");
+  if (!id) return { status: "error", message: "Missing transaction id." };
+
+  try {
+    await clearSplits(id, session.email);
+    refresh();
+    revalidatePath(`/ledger/${id}`);
+    return { status: "ok", message: "Split removed." };
   } catch (error) {
     return { status: "error", message: messageOf(error) };
   }

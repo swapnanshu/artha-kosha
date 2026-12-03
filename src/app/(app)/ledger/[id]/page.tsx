@@ -5,7 +5,7 @@ import { collections } from "@/lib/firestore/collections";
 import { getTxn } from "@/lib/firestore/txnWrite";
 import { deleteTxnAction, unmergeAlertAction } from "@/app/actions/txn";
 import { TxnForm } from "@/components/txn-form";
-import { SplitEditor } from "@/components/split-editor";
+import { RemoveSplit, SplitEditor } from "@/components/split-editor";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, toDatetimeLocalIst } from "@/lib/dates";
 import type { RawAlert, Source } from "@/lib/types";
@@ -116,6 +116,7 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
           categories={categories}
           initial={initialSplits}
         />
+        {initialSplits.length > 0 ? <RemoveSplit id={txn.id} /> : null}
       </section>
 
       <section className="rounded-[var(--radius)] border bg-card p-4">

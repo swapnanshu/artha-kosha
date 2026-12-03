@@ -189,6 +189,14 @@ export async function updateTxn(
     const before = snapshot.data();
     if (!snapshot.exists || !before) throw new Error("That transaction no longer exists.");
 
+    const beforeSplits = Array.isArray(before.splits) ? before.splits : [];
+    // The split defines the row's category breakdown, and the lines have to add
+    // up to the amount. Keeping a split while the amount moves would leave
+    // byCategory disagreeing with the month, so refuse instead of guessing.
+    if (beforeSplits.length > 0 && patch.amountPaise !== before.amountPaise) {
+      throw new Error("Remove the split before changing the amount.");
+    }
+
     const kind = kindOf(patch.categoryId);
     const after: Txn = {
       ...before,
@@ -208,7 +216,7 @@ export async function updateTxn(
       isInternalTransfer: kind === "transfer",
       isInvestment: kind === "investment",
       categorySource: "manual",
-      splits: Array.isArray(before.splits) ? before.splits : [],
+      splits: beforeSplits,
       updatedAt: serverNow(),
     };
 
@@ -257,6 +265,37 @@ export async function softDeleteTxn(id: string, actor: string): Promise<void> {
     transaction.set(
       collections.audit().doc(),
       auditDoc("txn.soft_delete", id, actor, snapshotOf(before), null),
+    );
+  });
+}
+
+/**
+ * Remove a split without touching the amount: the row goes back to counting
+ * under its primary category. One transaction moves the old split contribution
+ * out, the whole-amount contribution in, and writes the audit row.
+ */
+export async function clearSplits(id: string, actor: string): Promise<void> {
+  const kindOf = await categoryKindLookup();
+  const ref = collections.txn().doc(id);
+  const db = adminDb();
+
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const before = snapshot.data();
+    if (!snapshot.exists || !before) throw new Error("That transaction no longer exists.");
+    if (before.deletedAt) throw new Error("That transaction is deleted.");
+
+    const removed = Array.isArray(before.splits) ? before.splits : [];
+    if (removed.length === 0) return;
+
+    const after: Txn = { ...before, splits: [], updatedAt: serverNow() };
+
+    applyStats(transaction, before.yearMonth, contributionOf(before, kindOf), -1);
+    applyStats(transaction, after.yearMonth, contributionOf(after, kindOf), 1);
+    transaction.set(ref, after);
+    transaction.set(
+      collections.audit().doc(),
+      auditDoc("txn.unsplit", id, actor, { splits: removed }, snapshotOf(after)),
     );
   });
 }
