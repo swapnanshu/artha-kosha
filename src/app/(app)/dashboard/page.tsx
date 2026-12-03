@@ -77,7 +77,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     await Promise.all([
       getMonthStats(month),
       getMonthStats(previous),
-      recentMonths(12, month),
+      // The strip renders six months; asking for twelve read six documents
+      // that were never shown.
+      recentMonths(6, month),
       collections.txn().where("yearMonth", "==", month).orderBy("occurredAt", "desc").limit(6).get(),
       collections.categories().orderBy("sortOrder", "asc").get(),
       isCurrentMonth ? listAccountsWithSpend() : Promise.resolve([] as AccountWithSpend[]),

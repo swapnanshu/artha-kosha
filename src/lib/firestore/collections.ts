@@ -21,7 +21,6 @@ function col<T>(db: Firestore, path: string): CollectionReference<T> {
 }
 
 export const collections = {
-  users: () => col<Record<string, unknown>>(adminDb(), "users"),
   sources: () => col<Source>(adminDb(), "sources"),
   accounts: () => col<Account>(adminDb(), "accounts"),
   categories: () => col<Category>(adminDb(), "categories"),
@@ -32,7 +31,6 @@ export const collections = {
   statsMonths: () => col<MonthStats>(adminDb(), "stats_months"),
   ingestRuns: () => col<IngestRun>(adminDb(), "ingestRuns"),
   audit: () => col<AuditEntry>(adminDb(), "audit"),
-  idempotency: () => col<{ expiresAt: FirebaseFirestore.Timestamp }>(adminDb(), "idempotency"),
   recurringDebits: () => col<RecurringDebit>(adminDb(), "recurringDebits"),
   ignoredSenders: () => col<IgnoredSender>(adminDb(), "ignoredSenders"),
 } as const;

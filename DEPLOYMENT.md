@@ -24,7 +24,6 @@ Production **and** Preview unless noted).
 | `TOKEN_ENC_KEY` | same value as local | **Sensitive** — changing it invalidates stored Gmail tokens, see §1b |
 | `SMS_WEBHOOK_SECRET` | same value as local | **Sensitive** |
 | `CRON_SECRET` | same value as local | **Sensitive** |
-| `BACKUP_BUCKET` | `artha-kosha-backups` | plain |
 
 Do **not** set `FIRESTORE_EMULATOR_HOST` or `FIREBASE_AUTH_EMULATOR_HOST` on
 Vercel: either one being present routes the Admin SDK to a non-existent local
@@ -32,6 +31,16 @@ emulator.
 
 Copy each value from `.env.local` (never commit that file). Locally the file is
 already git-ignored.
+
+### Free-tier limits (what "normal" looks like)
+
+| Resource | Spark / Hobby allowance | This app |
+| --- | --- | --- |
+| Firestore reads | 50k/day | a dashboard render is ≈ 15–25 reads; a month recompute is one read per row |
+| Firestore writes | 20k/day | a sync or edit is a handful; a backup run is the exception |
+| Firestore storage | 1 GiB | under 60 MB including backups |
+| Vercel cron | once a day | `/api/cron/sync` at 02:00 |
+| Vercel function duration | 60 s | sync and reparse stop on their own 45 s budget first |
 
 ## 1b. Rotating a secret
 
@@ -247,19 +256,39 @@ CRON=$(sed -n 's/^CRON_SECRET=//p' .env.local | tr -d '"')
 curl -s -H "Authorization: Bearer $CRON" https://arthakosha.vercel.app/api/cron/sync
 ```
 
-`/api/cron/sync` also advances the 12-month Gmail backfill one page per call, so
-a fresh connection fills itself in over the next few hours.
+`/api/cron/sync` also advances the 12-month Gmail backfill one page per call.
+The backfill drains on a time budget, not "in a few hours": each call ingests
+what fits its budget and stores a cursor, and the next call resumes from there.
+A fresh connection therefore completes over several daily ticks; **Sync now**
+on /sources repeats a tick on demand.
+
+## 6b. Replaying alerts (reparse)
 
 `GET /api/cron/reparse` replays the alerts still in the review queue through the
-current parser (same bearer secret, optional `?limit=` for how many messages it
-may change, capped at 200). Call it once after a parser change ships. It only
-adds rows for messages you have not already decided on and never rewrites an
-existing transaction.
+current parser (same bearer secret). Call it once after a parser change ships.
+It only adds rows for messages you have not already decided on and never
+rewrites an existing transaction.
 
-The response ends with `complete`: `false` means the queue or the 60-second
-budget outlasted the call, so run it again until it answers `true`. An alert
-whose parse did not change is skipped, which is why one call walks past up to
-1000 messages instead of stopping at the first page.
+`?limit=` counts **changed** alerts, not scanned ones: every call still walks
+the unchanged prefix, and the cursor is per-call. Use `limit=10`. A request with
+`limit=200` needs more pages than fit the 60-second function cap and returns
+HTTP 504 `FUNCTION_INVOCATION_TIMEOUT` (measured 2026-12-03); `limit=1` and
+`limit=10` both take roughly 20–30 s.
+
+```bash
+CRON=$(sed -n 's/^CRON_SECRET=//p' .env.local | head -n1 | tr -d '"')
+curl -sS -m 90 -H "Authorization: Bearer $CRON" \
+  "https://arthakosha.vercel.app/api/cron/reparse?limit=10"
+```
+
+The response ends with `complete`: `false` means the queue or the 45-second
+budget outlasted the call, so run it again until it answers `true`.
+
+**2026-12-03 — production queue drained.** The last call returned
+`scanned: 862, changed: 12, created: 0, failed: 0, complete: true`. Across all
+calls that day `changed` was 41, with no row created or altered: the queue held
+marketing/OTP mail and already-posted alerts, so the replay rewrote parse
+metadata only. Re-open this task only after a parser change.
 
 ## 7. Recurring mandates (IDBI home loan + attached insurance)
 

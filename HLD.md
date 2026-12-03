@@ -191,8 +191,7 @@ These are load-bearing; any V2 feature must respect them.
 | `ignoredSenders` | senderKey (email address / sender id) | Senders the owner never wants in the review queue again | "Ignore this sender" |
 | `audit` | auto | Actor/action/before/after per mutation | ledger mutations, pair/unpair, sender-ignore, scripts |
 | `ingestRuns` | auto | Receipt per Gmail sync (fetched/created/merged/failed, duration, error) | Gmail sync |
-| `users` | — | **Declared in `collections.ts` but never read or written.** | — |
-| `idempotency` | — | **Declared in `collections.ts` but never used.** Reserved placeholder. | — |
+| `users`, `idempotency` | — | Removed in V2 (M0-T8): declared but never read or written. | — |
 
 ### 8.3 Key document shapes
 
