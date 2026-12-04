@@ -67,10 +67,10 @@ export function cycleKeyForPayment(
 
 /** From the statement date to a little past the due date: when a bill is paid. */
 export function paymentWindow(
-  statementDay: number,
+  paymentDays: number,
   cycleStart: Date,
 ): { start: Date; end: Date } {
-  const due = statementDueDate(statementDay, cycleStart);
+  const due = statementDueDate(paymentDays, cycleStart);
   return { start: cycleStart, end: new Date(due.getTime() + SETTLEMENT_GRACE_DAYS * DAY_MS) };
 }
 

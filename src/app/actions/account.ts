@@ -35,7 +35,7 @@ function snapshotOfAccount(account: Partial<Account>): Record<string, unknown> {
     last4: account.last4 ?? null,
     creditLimitPaise: account.creditLimitPaise ?? null,
     statementDay: account.statementDay ?? null,
-    dueDay: account.dueDay ?? null,
+    paymentDays: account.paymentDays ?? null,
     isActive: account.isActive ?? null,
   };
 }
@@ -53,7 +53,7 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
     last4: nullable(field(formData, "last4")),
     creditLimitPaise: limitRaw === "" ? null : parseRupeesToPaise(limitRaw),
     statementDay: optionalInt(field(formData, "statementDay")),
-    dueDay: optionalInt(field(formData, "dueDay")),
+    paymentDays: optionalInt(field(formData, "paymentDays")),
   });
 
   if (!parsed.success) {

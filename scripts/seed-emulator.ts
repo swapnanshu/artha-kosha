@@ -81,7 +81,7 @@ const accounts = [
     last4: "4321",
     creditLimitPaise: null,
     statementDay: null,
-    dueDay: null,
+    paymentDays: null,
   },
   {
     id: "icici-credit-card",
@@ -91,7 +91,7 @@ const accounts = [
     last4: "8812",
     creditLimitPaise: 20_00_000_00,
     statementDay: 12,
-    dueDay: 2,
+    paymentDays: 20,
   },
   {
     id: "cash",
@@ -101,7 +101,7 @@ const accounts = [
     last4: null,
     creditLimitPaise: null,
     statementDay: null,
-    dueDay: null,
+    paymentDays: null,
   },
 ] as const;
 

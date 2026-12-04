@@ -184,7 +184,7 @@ These are load-bearing; any V2 feature must respect them.
 | `dedupeKeys` | `amt-{paise}-{dir}-{dayIndex}-{token}-{last4}` | Mutex documents preventing two rows for one payment | ingest, unmerge |
 | `stats_months` | `YYYY-MM` | Per-month aggregates (`inflow`, living/investment outflow, `byCategory`, `byMode`, `txnCount`) | every ledger mutation, recompute |
 | `sources` | `gmail-primary`, `gmail-secondary`, `sms-phone` | One row per ingest channel: sealed Gmail token, cursor, backfill state, last error | OAuth callback, sync, SMS route |
-| `accounts` | auto (seeded ones fixed: `hdfc-savings`, `icici-credit-card`, `cash`) | Bank/card/wallet/cash records incl. `creditLimitPaise`, `statementDay`, `dueDay` | Accounts UI, seed script |
+| `accounts` | auto (seeded ones fixed: `hdfc-savings`, `icici-credit-card`, `cash`) | Bank/card/wallet/cash records incl. `creditLimitPaise`, `statementDay`, `paymentDays` (days allowed after the statement) | Accounts UI, seed script |
 | `categories` | slug (`groceries`, `dining`, …) | 16 system categories with `kind` ∈ expense/investment/income/transfer/uncategorised | seed script, mandate script |
 | `merchantRules` | normalised merchant slug | Learned merchant → category (and account) mapping | "remember" checkbox on txn save/edit |
 | `recurringDebits` | `idbi-home-loan-emi`, `idbi-loan-insurance` | Standing mandates (label, amount ± tolerance, day, sender pattern) | `sync-recurring-debits.ts` |

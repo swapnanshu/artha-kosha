@@ -50,7 +50,7 @@ describe("account and alert mutations leave exactly one audit row each", () => {
         last4: "1234",
         creditLimit: "",
         statementDay: "",
-        dueDay: "",
+        paymentDays: "",
       }),
     );
     expect(created.status).toBe("ok");
@@ -70,7 +70,7 @@ describe("account and alert mutations leave exactly one audit row each", () => {
         last4: "1234",
         creditLimit: "50000",
         statementDay: "12",
-        dueDay: "2",
+        paymentDays: "20",
       }),
     );
     expect(updated.status).toBe("ok");

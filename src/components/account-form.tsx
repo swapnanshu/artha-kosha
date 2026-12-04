@@ -14,7 +14,7 @@ export interface AccountDefaults {
   last4: string;
   creditLimit: string;
   statementDay: string;
-  dueDay: string;
+  paymentDays: string;
 }
 
 const input =
@@ -82,14 +82,14 @@ export function AccountForm({ defaults }: { defaults?: AccountDefaults }) {
           />
         </label>
         <label className={label}>
-          Due day
+          Days to pay (after statement)
           <input
-            name="dueDay"
+            name="paymentDays"
             type="number"
             min={1}
-            max={31}
-            defaultValue={defaults?.dueDay ?? ""}
-            placeholder="5"
+            max={90}
+            defaultValue={defaults?.paymentDays ?? ""}
+            placeholder="20"
             className={input}
           />
         </label>

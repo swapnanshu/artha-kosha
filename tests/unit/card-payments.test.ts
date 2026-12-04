@@ -61,8 +61,9 @@ describe("the window a bill can be paid in", () => {
   test("it opens on the statement and closes a week after the due date", () => {
     const { start, end } = paymentWindow(20, istDate(2026, 11, 15));
     expect(start.getTime()).toBe(istDate(2026, 11, 15).getTime());
-    // A 15th statement is due on 20 Dec, so the window closes on 27 Dec.
-    expect(end.getTime()).toBe(istDate(2026, 12, 27).getTime());
+    // A 15th statement with 20 days to pay is due on 5 Dec, so the window
+    // closes a week later on 12 Dec.
+    expect(end.getTime()).toBe(istDate(2026, 12, 12).getTime());
   });
 });
 

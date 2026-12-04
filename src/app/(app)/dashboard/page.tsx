@@ -444,6 +444,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                         >
                           {account.cycle}
                           {due ? ` · ${due}` : ""}
+                          {account.dueDate && account.billPaise > 0 && !account.isSettled
+                            ? ` · due by ${formatDateInIst(account.dueDate)}`
+                            : ""}
                         </p>
                       </li>
                     );

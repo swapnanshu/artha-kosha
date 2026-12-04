@@ -158,7 +158,11 @@ export interface Account {
   /** Drives the utilisation gauge on Accounts and the dashboard cards panel. */
   creditLimitPaise: Paise | null;
   statementDay: number | null;
-  dueDay: number | null;
+  /**
+   * Days the issuer allows to pay after the statement (a length, never a day of
+   * the month): statement on the 3rd with 20 days to pay is due on the 23rd.
+   */
+  paymentDays: number | null;
   isActive: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;

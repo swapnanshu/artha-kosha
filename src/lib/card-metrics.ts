@@ -1,13 +1,15 @@
 /**
  * Credit-card maths: utilisation and the due countdown.
  *
- * Pure and IST-only so a unit test can pin it. `billDueInDays` counts to the
- * due date of the statement that opened the cycle, never to the next calendar
- * occurrence of the due day: two cards sharing a due day are not due together.
- * `overdueDays` measures how late that same bill is, which is a different
- * question and must not be folded into a negative countdown. Neither is a claim
- * about a bank's bill: `unpaidBillDays` refuses to call a card late unless the
- * ledger shows both a bill and no matching payment.
+ * Pure and IST-only so a unit test can pin it. A card's `paymentDays` is the
+ * number of days its issuer allows after the statement — a statement on the 3rd
+ * with 20 days to pay is due on the 23rd — never a day of the month. Everything
+ * here is anchored to the statement that raised the bill, so two cards sharing
+ * a due date are not treated as due together. `overdueDays` measures how late
+ * that same bill is, which is a different question and must not be folded into
+ * a negative countdown. Neither is a claim about a bank's bill:
+ * `unpaidBillDays` refuses to call a card late unless the ledger shows both a
+ * bill and no matching payment.
  */
 import { istDate, istDayParts } from "@/lib/dates";
 
@@ -33,50 +35,32 @@ export function utilisationBand(basisPoints: number): UtilisationBand {
 }
 
 /**
- * A card is never billed due a few days after its statement: issuers allow
- * roughly a fortnight or more. When the due day falls inside this window it
- * belongs to the following month — a statement on the 15th with a due day of
- * 20 is due on the 20th of the next month, not five days later.
+ * The date the statement raised on `statementDate` must be paid by: the
+ * statement date plus the days the issuer allows. A statement on 3 Dec with 20
+ * days to pay is due 23 Dec — `paymentDays` is a length, so it can never be
+ * read as "the 20th". IST has no DST, so whole days on a midnight-IST instant
+ * always land on midnight IST and a day count stays exact.
  */
-export const MIN_STATEMENT_GRACE_DAYS = 10;
-
-/** The date the statement raised on `statementDate` must be paid by. */
-export function statementDueDate(dueDay: number, statementDate: Date): Date {
-  const start = istDayParts(statementDate);
-  let year = start.year;
-  let month = start.month;
-  let due = istDate(year, month, dueDay);
-  while (due.getTime() - statementDate.getTime() < MIN_STATEMENT_GRACE_DAYS * DAY_MS) {
-    if (month === 12) {
-      year += 1;
-      month = 1;
-    } else {
-      month += 1;
-    }
-    due = istDate(year, month, dueDay);
-  }
-  return due;
+export function statementDueDate(paymentDays: number, statementDate: Date): Date {
+  const days = Number.isFinite(paymentDays) ? Math.max(1, Math.round(paymentDays)) : 1;
+  return new Date(statementDate.getTime() + days * DAY_MS);
 }
 
 /**
  * Whole IST days from today to the due date of the statement raised at
- * `cycleStart`: 0 on the day, negative once it has passed, null without a due
- * day.
- *
- * The statement decides what is due, not the calendar. Counting to the next
- * `dueDay` says "Due in 16 days" for every card that shares a due day, even
- * where that cycle's statement is already settled or its due date is behind us.
+ * `cycleStart`: 0 on the day, negative once it has passed, null without a
+ * payment window.
  */
 export function billDueInDays(
-  dueDay: number | null,
+  paymentDays: number | null,
   cycleStart: Date,
   now: Date = new Date(),
 ): number | null {
-  if (dueDay === null) return null;
+  if (paymentDays === null) return null;
 
   const { year, month, day } = istDayParts(now);
   const today = istDate(year, month, day);
-  const due = statementDueDate(dueDay, cycleStart);
+  const due = statementDueDate(paymentDays, cycleStart);
   return Math.round((due.getTime() - today.getTime()) / DAY_MS);
 }
 
@@ -85,13 +69,13 @@ export function billDueInDays(
  * Null until that date passes, so a card is never called late early.
  */
 export function overdueDays(
-  dueDay: number | null,
+  paymentDays: number | null,
   cycleStart: Date,
   now: Date = new Date(),
 ): number | null {
-  if (dueDay === null) return null;
+  if (paymentDays === null) return null;
 
-  const due = statementDueDate(dueDay, cycleStart);
+  const due = statementDueDate(paymentDays, cycleStart);
   const todayParts = istDayParts(now);
   const today = istDate(todayParts.year, todayParts.month, todayParts.day);
   const days = Math.round((today.getTime() - due.getTime()) / DAY_MS);
@@ -106,7 +90,7 @@ export function overdueDays(
  * refund, not a missed bill.
  */
 export function unpaidBillDays(input: {
-  dueDay: number | null;
+  paymentDays: number | null;
   cycleStart: Date;
   billPaise: number;
   creditsPaise: number;
@@ -114,7 +98,7 @@ export function unpaidBillDays(input: {
 }): number | null {
   if (input.billPaise <= 0) return null;
   if (input.creditsPaise * 2 >= input.billPaise) return null;
-  return overdueDays(input.dueDay, input.cycleStart, input.now);
+  return overdueDays(input.paymentDays, input.cycleStart, input.now);
 }
 
 /** "Due today" / "Due in 6 days" / "Overdue by 2 days · no payment recorded". */

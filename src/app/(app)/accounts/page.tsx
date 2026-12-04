@@ -65,7 +65,7 @@ export default async function AccountsPage({
                 </span>
               </div>
 
-              <p className="mt-3 text-lg font-semibold">{formatPaise(account.cycleSpendPaise)}</p>
+              <p className="mt-3 text-lg font-semibold">Spent {formatPaise(account.cycleSpendPaise)}</p>
               <p className="text-xs text-muted-foreground">{account.cycle}</p>
 
               {account.kind === "credit_card" ? (
@@ -101,9 +101,14 @@ export default async function AccountsPage({
                       statement is still open.
                     </p>
                   ) : null}
-                  <p className="text-xs text-muted-foreground">
-                    Statement day {account.statementDay ?? "—"} · due day {account.dueDay ?? "—"}
-                  </p>
+                  {account.dueDate && account.billPaise > 0 && !account.isSettled ? (
+                    <p className="text-xs text-muted-foreground">
+                      Payment due by {formatDateInIst(account.dueDate)}
+                    </p>
+                  ) : null}
+                  {account.hasOpenStatement ? (
+                    <p className="text-xs text-muted-foreground">No bill payment recorded for this cycle.</p>
+                  ) : null}
                   {account.isSettled && account.cycleStart ? (
                     <form action={clearCardPaymentAction}>
                       <input type="hidden" name="accountId" value={account.id} />
@@ -204,7 +209,7 @@ export default async function AccountsPage({
                   last4: editing.last4 ?? "",
                   creditLimit: editing.creditLimitPaise ? paiseToInput(editing.creditLimitPaise) : "",
                   statementDay: editing.statementDay ? String(editing.statementDay) : "",
-                  dueDay: editing.dueDay ? String(editing.dueDay) : "",
+                  paymentDays: editing.paymentDays ? String(editing.paymentDays) : "",
                 }
               : undefined
           }

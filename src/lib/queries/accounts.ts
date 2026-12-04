@@ -1,7 +1,12 @@
 import "server-only";
 import { Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
-import { billDueInDays, unpaidBillDays, utilisationBasisPoints } from "@/lib/card-metrics";
+import {
+  billDueInDays,
+  statementDueDate,
+  unpaidBillDays,
+  utilisationBasisPoints,
+} from "@/lib/card-metrics";
 import { cardCycleKey, isCardBillChannel, settles } from "@/lib/card-payments";
 import { currentCardCycle, istDate, istDayParts, yearMonthInIst } from "@/lib/dates";
 import type { Account, CardPayment, Txn } from "@/lib/types";
@@ -28,8 +33,16 @@ export interface AccountWithSpend extends Account {
   paidFrom: string | null;
   /** The recorded payment covers the bill, so there is nothing to chase. */
   isSettled: boolean;
+  /**
+   * The billed statement has closed (its cycle ended on the statement date)
+   * and nothing is recorded against it yet. Informational, not an error: the
+   * card may simply have been paid in a way no alert reached.
+   */
+  hasOpenStatement: boolean;
   /** This cycle's statement date, 'YYYY-MM-DD', for clearing a wrong link. */
   cycleStart: string | null;
+  /** The date the current statement must be paid by; null without a card window. */
+  dueDate: Date | null;
 }
 
 /** A bank debit that went to a card issuer but names no card. */
@@ -157,11 +170,15 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
     // than repeating a date for every card that shares a due day.
     const dueDays =
       account.kind === "credit_card" &&
-      account.dueDay !== null &&
+      account.paymentDays !== null &&
       cycle !== undefined &&
       bill > 0 &&
       !hasBillPayment
-        ? billDueInDays(account.dueDay, cycle.window.start, now)
+        ? billDueInDays(account.paymentDays, cycle.window.start, now)
+        : null;
+    const dueDate =
+      account.kind === "credit_card" && account.paymentDays !== null && cycle
+        ? statementDueDate(account.paymentDays, cycle.window.start)
         : null;
 
     return {
@@ -176,7 +193,7 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
       daysToDue: dueDays !== null && dueDays >= 0 ? dueDays : null,
       overdueDays: cycle
         ? unpaidBillDays({
-            dueDay: account.dueDay,
+            paymentDays: account.paymentDays,
             cycleStart: cycle.window.start,
             billPaise: bill,
             creditsPaise: credits + paidPaise,
@@ -187,7 +204,10 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
       paidOn: link ? link.paidOn.toDate() : null,
       paidFrom: payer ? `${payer.name}${payer.last4 ? ` ••${payer.last4}` : ""}` : null,
       isSettled: link ? settles(paidPaise, bill) : false,
+      hasOpenStatement:
+        cycle !== undefined && bill > 0 && cycle.window.start <= now && paidPaise === 0 && credits * 2 < bill,
       cycleStart: cycle ? cycle.key : null,
+      dueDate,
     };
   });
 }

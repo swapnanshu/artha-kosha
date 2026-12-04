@@ -51,7 +51,7 @@ export const accountInputSchema = z.object({
     .default(null),
   creditLimitPaise: z.number().finite().nonnegative().nullable().default(null),
   statementDay: z.number().int().min(1).max(31).nullable().default(null),
-  dueDay: z.number().int().min(1).max(31).nullable().default(null),
+  paymentDays: z.number().int().min(1).max(90).nullable().default(null),
 });
 
 export type AccountInput = z.infer<typeof accountInputSchema>;
