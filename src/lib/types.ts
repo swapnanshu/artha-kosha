@@ -18,6 +18,31 @@ export type PaymentMode =
 
 export type CategorySource = "rule" | "manual" | "default";
 
+/**
+ * One card cycle settled by a payment whose alert named no card. A bill paid
+ * through an aggregator arrives as a bare bank debit, so the link has to be
+ * recorded rather than re-derived: only the owner knows which statement it
+ * cleared. The document id is `${accountId}_${cycleStart}`, which makes a cycle
+ * payable exactly once.
+ */
+export interface CardPayment {
+  accountId: string;
+  /** The statement date that opened the cycle, 'YYYY-MM-DD' in IST. */
+  cycleStart: string;
+  amountPaise: Paise;
+  paidOn: Timestamp;
+  /** The bank row that carried the money, when the ledger saw it. */
+  paymentTxnId: string | null;
+  /** What that row was before it became a card-bill transfer. */
+  previous: {
+    categoryId: string | null;
+    categorySource: CategorySource;
+  } | null;
+  source: "assigned" | "matched";
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export type ParseStatus = "parsed" | "parsed_incomplete" | "unparsed" | "manual" | "ignored";
 
 export type SourceKind = "gmail" | "sms";

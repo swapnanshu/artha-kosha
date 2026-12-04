@@ -2,8 +2,9 @@ import "server-only";
 import { Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
 import { daysToDue, unpaidBillDays, utilisationBasisPoints } from "@/lib/card-metrics";
+import { cardCycleKey, isCardBillChannel, settles } from "@/lib/card-payments";
 import { currentCardCycle, istDate, istDayParts, yearMonthInIst } from "@/lib/dates";
-import type { Account, Txn } from "@/lib/types";
+import type { Account, CardPayment, Txn } from "@/lib/types";
 
 export interface AccountWithSpend extends Account {
   id: string;
@@ -17,6 +18,25 @@ export interface AccountWithSpend extends Account {
   daysToDue: number | null;
   /** Days a bill the ledger can see is past due; null when there is none. */
   overdueDays: number | null;
+  /** The bill payment recorded against this cycle, from either side. */
+  paidPaise: number;
+  paidOn: Date | null;
+  /** 'SBI ••6035': the account the payment left from. */
+  paidFrom: string | null;
+  /** The recorded payment covers the bill, so there is nothing to chase. */
+  isSettled: boolean;
+  /** This cycle's statement date, 'YYYY-MM-DD', for clearing a wrong link. */
+  cycleStart: string | null;
+}
+
+/** A bank debit that went to a card issuer but names no card. */
+export interface UnassignedCardPayment {
+  txnId: string;
+  occurredAt: Date;
+  amountPaise: number;
+  merchantRaw: string | null;
+  accountName: string;
+  accountLast4: string | null;
 }
 
 interface Window {
@@ -45,6 +65,7 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
   const now = new Date();
   const snapshot = await collections.accounts().orderBy("name", "asc").get();
   const accounts = snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
 
   const month = yearMonthInIst(now);
   const today = istDayParts(now);
@@ -55,22 +76,38 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
   // an equality on another field would need a composite index: range by date
   // once and match the account here instead, which also stops every card from
   // reading the same rows again.
-  const cycles = new Map<string, { window: Window; previous: Window }>();
+  const cycles = new Map<string, { window: Window; previous: Window; key: string }>();
   let fetchStart = monthStart;
   for (const account of accounts) {
     if (account.kind !== "credit_card" || !account.statementDay) continue;
     const window = currentCardCycle(account.statementDay, now);
     const previous = currentCardCycle(account.statementDay, new Date(window.start.getTime() - 1));
-    cycles.set(account.id, { window, previous });
+    cycles.set(account.id, { window, previous, key: cardCycleKey(window.start) });
     if (previous.start < fetchStart) fetchStart = previous.start;
   }
 
-  const rows = await collections
-    .txn()
-    .where("occurredAt", ">=", Timestamp.fromDate(fetchStart))
-    .limit(5000)
-    .get();
-  const txns = rows.docs.map((doc) => doc.data()).filter((txn) => !txn.deletedAt);
+  // One point read per card for its recorded bill payment: a query would need
+  // the very composite index the ledger must not depend on, and there is at
+  // most one payment per cycle by construction.
+  const linkRefs = Array.from(cycles.entries()).map(([accountId, cycle]) =>
+    collections.cardPayments().doc(`${accountId}_${cycle.key}`),
+  );
+
+  const [rows, links] = await Promise.all([
+    collections
+      .txn()
+      .where("occurredAt", ">=", Timestamp.fromDate(fetchStart))
+      .limit(5000)
+      .get(),
+    linkRefs.length > 0
+      ? collections.cardPayments().firestore.getAll(...linkRefs)
+      : Promise.resolve([]),
+  ]);
+  const txns = rows.docs
+    .map((doc) => ({ ...doc.data(), id: doc.id }))
+    .filter((txn) => !txn.deletedAt);
+  const txnById = new Map(txns.map((txn) => [txn.id, txn]));
+  const linksById = new Map(links.filter((doc) => doc.exists).map((doc) => [doc.id, doc.data() as CardPayment]));
 
   return accounts.map((account) => {
     const cycle = cycles.get(account.id);
@@ -101,6 +138,14 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
       }
     }
 
+    // A bill paid through an aggregator is recorded on the bank side, because
+    // the card's own credit alert often never arrives. It counts as payment
+    // towards the bill, which is what stops a settled card reading as late.
+    const link = cycle ? linksById.get(`${account.id}_${cycle.key}`) : undefined;
+    const paidPaise = link?.amountPaise ?? 0;
+    const paidTxn = link?.paymentTxnId ? txnById.get(link.paymentTxnId) : undefined;
+    const payer = paidTxn?.accountId ? accountsById.get(paidTxn.accountId) : undefined;
+
     return {
       ...account,
       cycle: cycle ? cycleLabel(cycle.window) : "This month",
@@ -114,10 +159,70 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
             dueDay: account.dueDay,
             cycleStart: cycle.window.start,
             billPaise: bill,
-            creditsPaise: credits,
+            creditsPaise: credits + paidPaise,
             now,
           })
         : null,
+      paidPaise,
+      paidOn: link ? link.paidOn.toDate() : null,
+      paidFrom: payer
+        ? `${payer.name}${payer.last4 ? ` ••${payer.last4}` : ""}`
+        : null,
+      isSettled: link ? settles(paidPaise, bill) : false,
+      cycleStart: cycle ? cycle.key : null,
     };
   });
+}
+
+const QUEUE_DAYS = 120;
+/** A queue longer than this is a backlog to fix, not a list to render. */
+const QUEUE_LIMIT = 300;
+
+/**
+ * Bank debits that went to a card issuer through an aggregator, from an account
+ * that is not a card, and that no statement has claimed yet.
+ *
+ * The message names no card, so the queue asks rather than guesses: a wrong
+ * guess would clear a card that is genuinely unpaid, which is the mistake this
+ * whole path exists to avoid. A debit that already paired with a card-side
+ * credit is a transfer and never appears here.
+ */
+export async function listUnassignedCardPayments(
+  accounts: AccountWithSpend[],
+  now: Date = new Date(),
+): Promise<UnassignedCardPayment[]> {
+  const cards = accounts.filter((account) => account.kind === "credit_card" && account.isActive);
+  if (cards.length === 0) return [];
+
+  const since = new Date(now.getTime() - QUEUE_DAYS * 24 * 60 * 60 * 1000);
+  const snapshot = await collections
+    .txn()
+    .where("occurredAt", ">=", Timestamp.fromDate(since))
+    .limit(QUEUE_LIMIT)
+    .get();
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+
+  return snapshot.docs
+    .map((doc) => ({ ...doc.data(), id: doc.id }))
+    .filter((txn) => {
+      if (txn.deletedAt || txn.direction !== "debit" || txn.isInternalTransfer) return false;
+      if (!txn.accountId) return false;
+      const payer = byId.get(txn.accountId);
+      // A convenience fee charged *on* a card carries the same name as the
+      // channel; only a bank-side debit is money moving towards an issuer.
+      if (!payer || payer.kind === "credit_card") return false;
+      return isCardBillChannel(txn.merchantRaw);
+    })
+    .sort((a, b) => b.occurredAt.toMillis() - a.occurredAt.toMillis())
+    .map((txn) => {
+      const payer = byId.get(txn.accountId ?? "");
+      return {
+        txnId: txn.id,
+        occurredAt: txn.occurredAt.toDate(),
+        amountPaise: txn.amountPaise,
+        merchantRaw: txn.merchantRaw,
+        accountName: payer?.name ?? "Unknown account",
+        accountLast4: payer?.last4 ?? null,
+      };
+    });
 }

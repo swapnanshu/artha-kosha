@@ -1,17 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { listAccountsWithSpend } from "@/lib/queries/accounts";
+import { listAccountsWithSpend, listUnassignedCardPayments } from "@/lib/queries/accounts";
 import { AccountForm } from "@/components/account-form";
 import { UtilisationBar } from "@/components/utilisation-bar";
 import { dueText } from "@/lib/card-metrics";
 import { toggleAccountAction } from "@/app/actions/account";
+import { assignCardPaymentAction, clearCardPaymentAction } from "@/app/actions/card-payment";
 import { Button } from "@/components/ui/button";
 import { formatPaise, paiseToInput } from "@/lib/money";
 import { accountKindLabel } from "@/lib/labels";
-import { yearMonthInIst } from "@/lib/dates";
+import { formatDateInIst, yearMonthInIst } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Accounts" };
 export const dynamic = "force-dynamic";
+
+const selectClass =
+  "h-8 rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary";
 
 export default async function AccountsPage({
   searchParams,
@@ -23,6 +27,8 @@ export default async function AccountsPage({
 
   const accounts = await listAccountsWithSpend();
   const editing = editingId ? accounts.find((account) => account.id === editingId) : undefined;
+  const cards = accounts.filter((account) => account.kind === "credit_card" && account.isActive);
+  const queue = await listUnassignedCardPayments(accounts);
 
   return (
     <div className="space-y-5">
@@ -38,77 +44,144 @@ export default async function AccountsPage({
         {accounts.map((account) => {
           const due = dueText(account.daysToDue, account.overdueDays);
           return (
-          <div key={account.id} className="rounded-[var(--radius)] border bg-card p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-medium">{account.name}</h2>
-                <p className="text-xs text-muted-foreground">
-                  {accountKindLabel(account.kind)}
-                  {account.institution ? ` · ${account.institution}` : ""}
-                  {account.last4 ? ` · ••${account.last4}` : ""}
-                </p>
-              </div>
-              <span
-                className={
-                  account.isActive
-                    ? "rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary"
-                    : "rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-                }
-              >
-                {account.isActive ? "active" : "inactive"}
-              </span>
-            </div>
-
-            <p className="mt-3 text-lg font-semibold">{formatPaise(account.cycleSpendPaise)}</p>
-            <p className="text-xs text-muted-foreground">{account.cycle}</p>
-
-            {account.kind === "credit_card" ? (
-              <div className="mt-2 space-y-1.5">
-                {account.creditLimitPaise && account.utilisationBasisPoints !== null ? (
-                  <>
-                    <p className="text-xs text-muted-foreground">
-                      {formatPaise(account.cycleSpendPaise)} of {formatPaise(account.creditLimitPaise)} •{" "}
-                      {Math.round(account.utilisationBasisPoints / 100)}%
-                    </p>
-                    <UtilisationBar
-                      basisPoints={account.utilisationBasisPoints}
-                      label={`${account.name} utilisation`}
-                    />
-                  </>
-                ) : (
-                  <p className="text-xs text-muted-foreground">No limit set — add one on Accounts.</p>
-                )}
-                {due ? (
-                  <p
-                    className={
-                      account.overdueDays ? "text-xs text-danger" : "text-xs text-muted-foreground"
-                    }
-                  >
-                    {due}
+            <div key={account.id} className="rounded-[var(--radius)] border bg-card p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-medium">{account.name}</h2>
+                  <p className="text-xs text-muted-foreground">
+                    {accountKindLabel(account.kind)}
+                    {account.institution ? ` · ${account.institution}` : ""}
+                    {account.last4 ? ` · ••${account.last4}` : ""}
                   </p>
-                ) : null}
-                <p className="text-xs text-muted-foreground">
-                  Statement day {account.statementDay ?? "—"} · due day {account.dueDay ?? "—"}
-                </p>
+                </div>
+                <span
+                  className={
+                    account.isActive
+                      ? "rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary"
+                      : "rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+                  }
+                >
+                  {account.isActive ? "active" : "inactive"}
+                </span>
               </div>
-            ) : null}
 
-            <div className="mt-3 flex items-center gap-2">
-              <Button asChild variant="outline" size="sm">
-                <Link href={`/accounts?edit=${account.id}`}>Edit</Link>
-              </Button>
-              <form action={toggleAccountAction}>
-                <input type="hidden" name="id" value={account.id} />
-                <input type="hidden" name="active" value={String(account.isActive)} />
-                <Button type="submit" variant="ghost" size="sm">
-                  {account.isActive ? "Deactivate" : "Reactivate"}
+              <p className="mt-3 text-lg font-semibold">{formatPaise(account.cycleSpendPaise)}</p>
+              <p className="text-xs text-muted-foreground">{account.cycle}</p>
+
+              {account.kind === "credit_card" ? (
+                <div className="mt-2 space-y-1.5">
+                  {account.creditLimitPaise && account.utilisationBasisPoints !== null ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        {formatPaise(account.cycleSpendPaise)} of {formatPaise(account.creditLimitPaise)} •{" "}
+                        {Math.round(account.utilisationBasisPoints / 100)}%
+                      </p>
+                      <UtilisationBar
+                        basisPoints={account.utilisationBasisPoints}
+                        label={`${account.name} utilisation`}
+                      />
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">No limit set — add one on Accounts.</p>
+                  )}
+                  {account.isSettled ? (
+                    <p className="text-xs text-primary">
+                      Paid {formatPaise(account.paidPaise)}
+                      {account.paidOn ? ` on ${formatDateInIst(account.paidOn)}` : ""}
+                      {account.paidFrom ? ` via ${account.paidFrom}` : ""}
+                    </p>
+                  ) : due ? (
+                    <p className={account.overdueDays ? "text-xs text-danger" : "text-xs text-muted-foreground"}>
+                      {due}
+                    </p>
+                  ) : null}
+                  {!account.isSettled && account.billPaise > 0 && account.paidPaise > 0 ? (
+                    <p className="text-xs text-warning">
+                      {formatPaise(account.paidPaise)} of {formatPaise(account.billPaise)} paid — the rest of this
+                      statement is still open.
+                    </p>
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    Statement day {account.statementDay ?? "—"} · due day {account.dueDay ?? "—"}
+                  </p>
+                  {account.isSettled && account.cycleStart ? (
+                    <form action={clearCardPaymentAction}>
+                      <input type="hidden" name="accountId" value={account.id} />
+                      <input type="hidden" name="cycleStart" value={account.cycleStart} />
+                      <button
+                        type="submit"
+                        className="text-[11px] text-muted-foreground underline hover:text-foreground"
+                      >
+                        Clear recorded payment
+                      </button>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="mt-3 flex items-center gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/accounts?edit=${account.id}`}>Edit</Link>
                 </Button>
-              </form>
+                <form action={toggleAccountAction}>
+                  <input type="hidden" name="id" value={account.id} />
+                  <input type="hidden" name="active" value={String(account.isActive)} />
+                  <Button type="submit" variant="ghost" size="sm">
+                    {account.isActive ? "Deactivate" : "Reactivate"}
+                  </Button>
+                </form>
+              </div>
             </div>
-          </div>
           );
         })}
       </div>
+
+      {queue.length > 0 ? (
+        <section className="rounded-[var(--radius)] border bg-card p-4">
+          <h2 className="text-sm font-medium">Card bill payments to assign</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            These debits went to a card issuer through a payment channel, so they are bill payments, not spending. The
+            message names no card. Pick the statement each one settled: it stops counting as spend and the card shows
+            as paid. Nothing is guessed for you, because a wrong guess would clear a card that is genuinely unpaid.
+          </p>
+          <ul className="mt-3 divide-y">
+            {queue.map((payment) => (
+              <li key={payment.txnId} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{formatPaise(payment.amountPaise)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatDateInIst(payment.occurredAt)} · {payment.accountName}
+                    {payment.accountLast4 ? ` ••${payment.accountLast4}` : ""} ·{" "}
+                    {payment.merchantRaw ?? "no merchant"}
+                  </p>
+                </div>
+                <form action={assignCardPaymentAction} className="flex items-center gap-2">
+                  <input type="hidden" name="txnId" value={payment.txnId} />
+                  <select
+                    name="accountId"
+                    required
+                    defaultValue=""
+                    aria-label={`Card that ${formatPaise(payment.amountPaise)} on ${formatDateInIst(payment.occurredAt)} settled`}
+                    className={selectClass}
+                  >
+                    <option value="" disabled>
+                      Choose a card
+                    </option>
+                    {cards.map((card) => (
+                      <option key={card.id} value={card.id}>
+                        {card.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button type="submit" variant="outline" size="sm">
+                    Assign
+                  </Button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="rounded-[var(--radius)] border bg-card p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
