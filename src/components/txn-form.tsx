@@ -95,7 +95,10 @@ export function TxnForm({ mode, categories, accounts, nowLocal, defaults, alertI
   const defaultCategory = defaults
     ? (defaults.categoryId ?? "")
     : (categories.find((c) => c.kind === "expense")?.id ?? "");
-  const defaultAccount = defaults?.accountId ?? accounts[0]?.id ?? "";
+  // Same rule for the account: a saved row with no account (an alert that
+  // arrived before its wallet or card existed) opens on "No account", never on
+  // whichever account happens to sort first.
+  const defaultAccount = defaults ? (defaults.accountId ?? "") : (accounts[0]?.id ?? "");
 
   return (
     <form ref={formRef} action={formAction} className="space-y-3">

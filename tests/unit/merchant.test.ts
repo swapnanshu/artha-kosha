@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { cleanMerchant, parseAlert } from "../../src/lib/ingest/parse";
 import { merchantRuleKey, merchantTokens, normalizeMerchant } from "../../src/lib/merchant";
 
 describe("normalizeMerchant", () => {
@@ -25,6 +26,31 @@ describe("merchantTokens", () => {
 
   test("no merchant means no tokens", () => {
     expect(merchantTokens(null)).toEqual([]);
+  });
+});
+
+describe("cleanMerchant", () => {
+  test("cuts the status clause Amazon Pay appends to the payee", () => {
+    expect(cleanMerchant("Zomato Limited was successful")).toBe("Zomato Limited");
+    expect(cleanMerchant("Uber India is approved")).toBe("Uber India");
+    expect(cleanMerchant("SWIGGY was successfully processed")).toBe("SWIGGY");
+  });
+
+  test("keeps a real name that merely starts with a status word", () => {
+    expect(cleanMerchant("SUCCESS ENTERPRISES")).toBe("SUCCESS ENTERPRISES");
+    expect(cleanMerchant("APPROVED CASH & CARRY")).toBe("APPROVED CASH & CARRY");
+  });
+});
+
+describe("parseAlert merchant", () => {
+  test("an Amazon Pay payment names the shop, not its status", () => {
+    const parsed = parseAlert({
+      from: "payment-updates@amazonpay.in",
+      subject: "Your payment to Zomato Limited was successful",
+      body: "Your payment to Zomato Limited was successful.\n\nAmount:    ₹253.94",
+      receivedAt: new Date("2026-12-03T10:40:00Z"),
+    });
+    expect(parsed.merchantRaw).toBe("Zomato Limited");
   });
 });
 

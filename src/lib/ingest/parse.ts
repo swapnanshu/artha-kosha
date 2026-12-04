@@ -246,8 +246,8 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // Bare "merchant" is prose ("merchant credit refund of INR 1330"); only the
   // labelled form and real prepositional phrases name a payee. `*` is part of
   // the payee on card alerts ("at PAY*BLINKIT", "from PAY*ZOMATO").
-  /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been)\b|[.,;\n]|$)/i,
-  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|from|for)\b|[.,;\n]|$)/i,
+  /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been|was|is|were|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
+  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|from|for|was|is|were|has been|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
   /\bfrom\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|for)\b|[.,;\n]|$)/i,
 ];
 
@@ -293,13 +293,30 @@ const MERCHANT_STOP = new Set([
   "credit refund",
 ]);
 
+/**
+ * Amazon Pay and some banks close the sentence with a status clause: "payment to
+ * Zomato Limited was successful", "payment to X is approved". The payee is what
+ * comes before the verb; without this cut the clause is stored as part of the
+ * name and the same shop is filed under two spellings.
+ */
+const STATUS_PHRASE =
+  /\s+(?:was|is|are|were|has|have|had|been|being|got)\s+(?:successful(?:ly)?|success|approved|completed|processed|declined|failed|done|credited|debited|received|initiated|confirmed|pending|reversed|refunded)\b.*$/i;
+
+/** A status word left dangling at the end, with no verb in front of it. */
+const TRAILING_STATUS =
+  /[\s,:-]+(?:was|is|are|were|has|have|had|been|being|successful(?:ly)?|success|approved|completed|processed|declined|failed|done|initiated|confirmed|pending|reversed|refunded)$/i;
+
 export function cleanMerchant(value: string | null): string | null {
   if (!value) return null;
-  const cleaned = value
+  let cleaned = value
     .replace(/\s+/g, " ")
     .replace(/^[-:.\s]+|[-:.,;\s]+$/g, "")
     .replace(/\b(?:on|via|ref|dt|dated)\b.*$/i, "")
+    .replace(STATUS_PHRASE, "")
     .trim();
+  // Repeat: "Zomato Limited successful was" can shed one word at a time.
+  while (TRAILING_STATUS.test(cleaned)) cleaned = cleaned.replace(TRAILING_STATUS, "").trim();
+  cleaned = cleaned.replace(/[-:.,;\s]+$/g, "");
   if (cleaned.length < 3 || cleaned.length > 60) return null;
   if (MERCHANT_STOP.has(cleaned.toLowerCase())) return null;
   // Digit groups with spaces are phone/toll-free numbers, never payees.
