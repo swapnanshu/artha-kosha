@@ -20,6 +20,21 @@ export function yearMonthInIst(date: Date | number): string {
   return `${year}-${month}`;
 }
 
+const dayPartsFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: IST,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** IST calendar date of an instant: month is 1–12, day is 1–31. */
+export function istDayParts(date: Date | number): { year: number; month: number; day: number } {
+  const d = typeof date === "number" ? new Date(date) : date;
+  const parts = dayPartsFormatter.formatToParts(d);
+  const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return { year: pick("year"), month: pick("month"), day: pick("day") };
+}
+
 /** '2026-11' -> 'Nov 2026' */
 export function formatYearMonth(yearMonth: string): string {
   const [year, month] = yearMonth.split("-").map(Number);

@@ -803,6 +803,10 @@ T2 landed in two layers. **Real alerts:** `scripts/export-parser-fixtures.ts` re
 
 ---
 
+**M1 status (2026-12-04).** T1 landed: `src/lib/card-metrics.ts` holds the pure maths (`utilisationBasisPoints`, `daysToDue`, `overdueDays`, `dueText`, banding), `src/components/utilisation-bar.tsx` renders the gauge with `role="progressbar"` and a `--warning` token, and `/accounts` plus the dashboard Cards panel show spend-of-limit, the bar, the due countdown and a `No limit set — add one on Accounts.` prompt. `tests/unit/utilisation.test.ts` covers 0/null limits, 2 750 bp, an over-limit card, the 30/70/90 band edges, the due day (0), the day after (30), 31st-of-month clamping and the overdue count. Overdue is only claimed when the cycle read shows no credit, internal transfer or `card-bill` row for that card, and it is computed from the statement that opened the current cycle. `bun run typecheck`, `bun run lint`, `bun run test` (132 tests) and `bun run build` pass. The signed-in render check (a card with a limit shows a percentage; one without shows the prompt) is still unverified because browser sign-in is gated by the Google popup; T2–T6 remain open.
+
+---
+
 ## 9. Milestone M2 — Owner control (Settings)
 
 **Goal.** The owner can change categorisation behaviour, mandates and categories from the browser. No more editing TypeScript or running a seed script.

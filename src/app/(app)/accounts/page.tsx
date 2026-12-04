@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { listAccountsWithSpend } from "@/lib/queries/accounts";
 import { AccountForm } from "@/components/account-form";
+import { UtilisationBar } from "@/components/utilisation-bar";
+import { dueText } from "@/lib/card-metrics";
 import { toggleAccountAction } from "@/app/actions/account";
 import { Button } from "@/components/ui/button";
 import { formatPaise, paiseToInput } from "@/lib/money";
@@ -33,7 +35,9 @@ export default async function AccountsPage({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        {accounts.map((account) => (
+        {accounts.map((account) => {
+          const due = dueText(account.daysToDue, account.overdueDays);
+          return (
           <div key={account.id} className="rounded-[var(--radius)] border bg-card p-4">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -59,9 +63,34 @@ export default async function AccountsPage({
             <p className="text-xs text-muted-foreground">{account.cycle}</p>
 
             {account.kind === "credit_card" ? (
-              <p className="mt-2 text-xs text-muted-foreground">
-                Statement day {account.statementDay ?? "—"} · due day {account.dueDay ?? "—"}
-              </p>
+              <div className="mt-2 space-y-1.5">
+                {account.creditLimitPaise && account.utilisationBasisPoints !== null ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      {formatPaise(account.cycleSpendPaise)} of {formatPaise(account.creditLimitPaise)} •{" "}
+                      {Math.round(account.utilisationBasisPoints / 100)}%
+                    </p>
+                    <UtilisationBar
+                      basisPoints={account.utilisationBasisPoints}
+                      label={`${account.name} utilisation`}
+                    />
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">No limit set — add one on Accounts.</p>
+                )}
+                {due ? (
+                  <p
+                    className={
+                      account.overdueDays ? "text-xs text-danger" : "text-xs text-muted-foreground"
+                    }
+                  >
+                    {due}
+                  </p>
+                ) : null}
+                <p className="text-xs text-muted-foreground">
+                  Statement day {account.statementDay ?? "—"} · due day {account.dueDay ?? "—"}
+                </p>
+              </div>
             ) : null}
 
             <div className="mt-3 flex items-center gap-2">
@@ -77,7 +106,8 @@ export default async function AccountsPage({
               </form>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <section className="rounded-[var(--radius)] border bg-card p-4">

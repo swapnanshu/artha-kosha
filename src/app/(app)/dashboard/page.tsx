@@ -5,6 +5,8 @@ import { getMonthStats, recentMonths } from "@/lib/firestore/stats";
 import { listAccountsWithSpend, type AccountWithSpend } from "@/lib/queries/accounts";
 import { recalcMonthAction } from "@/app/actions/txn";
 import { Button } from "@/components/ui/button";
+import { UtilisationBar } from "@/components/utilisation-bar";
+import { dueText } from "@/lib/card-metrics";
 import {
   formatDateInIst,
   formatDateTimeInIst,
@@ -410,17 +412,42 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 </p>
               ) : (
                 <ul className="mt-3 space-y-3 text-sm">
-                  {cardAccounts.map((account) => (
-                    <li key={account.id}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span>{account.name}</span>
-                        <span className="font-medium">{formatPaise(account.cycleSpendPaise)}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {account.cycle} · due day {account.dueDay ?? "—"}
-                      </p>
-                    </li>
-                  ))}
+                  {cardAccounts.map((account) => {
+                    const due = dueText(account.daysToDue, account.overdueDays);
+                    return (
+                      <li key={account.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>{account.name}</span>
+                          <span className="font-medium">{formatPaise(account.cycleSpendPaise)}</span>
+                        </div>
+                        {account.creditLimitPaise && account.utilisationBasisPoints !== null ? (
+                          <>
+                            <p className="text-xs text-muted-foreground">
+                              of {formatPaise(account.creditLimitPaise)} •{" "}
+                              {Math.round(account.utilisationBasisPoints / 100)}%
+                            </p>
+                            <UtilisationBar
+                              basisPoints={account.utilisationBasisPoints}
+                              label={`${account.name} utilisation`}
+                            />
+                          </>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            No limit set — add one on Accounts.
+                          </p>
+                        )}
+                        <p
+                          className={cn(
+                            "text-xs",
+                            account.overdueDays ? "text-danger" : "text-muted-foreground",
+                          )}
+                        >
+                          {account.cycle}
+                          {due ? ` · ${due}` : ""}
+                        </p>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

@@ -130,7 +130,7 @@ export interface Account {
   kind: AccountKind;
   institution: string | null;
   last4: string | null;
-  /** Stored for later; no utilisation gauge is rendered in v1. */
+  /** Drives the utilisation gauge on Accounts and the dashboard cards panel. */
   creditLimitPaise: Paise | null;
   statementDay: number | null;
   dueDay: number | null;
