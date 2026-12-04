@@ -3,6 +3,8 @@ import {
   daysToDue,
   dueText,
   overdueDays,
+  statementDueDate,
+  unpaidBillDays,
   utilisationBand,
   utilisationBasisPoints,
 } from "@/lib/card-metrics";
@@ -74,11 +76,76 @@ describe("overdue", () => {
 
   test("the days after the due date are counted", () => {
     expect(overdueDays(10, cycleStart, noonIst(2026, 12, 12))).toBe(2);
-    expect(dueText(30, 2)).toBe("Overdue by 2 days");
-    expect(dueText(31, 1)).toBe("Overdue by 1 day");
+    expect(dueText(30, 2)).toBe("Overdue by 2 days · no payment recorded");
+    expect(dueText(31, 1)).toBe("Overdue by 1 day · no payment recorded");
   });
 
   test("no due day means no overdue state", () => {
     expect(overdueDays(null, cycleStart, noonIst(2026, 12, 12))).toBeNull();
+  });
+});
+
+describe("statement due date", () => {
+  test("a due day a few days after the statement belongs to next month", () => {
+    // HDFC: statement 15 Nov with a due day of 20 is due 20 Dec, not 20 Nov.
+    expect(statementDueDate(20, istDate(2026, 11, 15)).toISOString()).toBe(
+      istDate(2026, 12, 20).toISOString(),
+    );
+  });
+
+  test("a normal grace period stays in the statement's month", () => {
+    expect(statementDueDate(20, istDate(2026, 12, 3)).toISOString()).toBe(istDate(2026, 12, 20).toISOString());
+    expect(statementDueDate(2, istDate(2026, 11, 12)).toISOString()).toBe(istDate(2026, 12, 2).toISOString());
+    expect(statementDueDate(10, istDate(2026, 11, 26)).toISOString()).toBe(istDate(2026, 12, 10).toISOString());
+  });
+
+  test("a December statement rolls into the next year", () => {
+    expect(statementDueDate(20, istDate(2026, 12, 15)).toISOString()).toBe(istDate(2027, 1, 20).toISOString());
+  });
+});
+
+describe("a bill is only late when the ledger can see one", () => {
+  const cycleStart = istDate(2026, 11, 15);
+  const billPaise = 41_200_00;
+
+  test("no recorded spend means nothing was billed, so no warning", () => {
+    expect(unpaidBillDays({ dueDay: 20, cycleStart, billPaise: 0, creditsPaise: 0, now: noonIst(2026, 12, 4) })).toBeNull();
+  });
+
+  test("the HDFC bill is not late until 20 December", () => {
+    expect(
+      unpaidBillDays({ dueDay: 20, cycleStart, billPaise, creditsPaise: 0, now: noonIst(2026, 12, 4) }),
+    ).toBeNull();
+  });
+
+  test("a payment recorded in the cycle settles the bill", () => {
+    expect(
+      unpaidBillDays({
+        dueDay: 20,
+        cycleStart,
+        billPaise,
+        creditsPaise: billPaise,
+        now: noonIst(2026, 12, 28),
+      }),
+    ).toBeNull();
+  });
+
+  test("half the bill paid is a minimum-due payment, not a missed bill", () => {
+    expect(
+      unpaidBillDays({
+        dueDay: 20,
+        cycleStart,
+        billPaise,
+        creditsPaise: billPaise / 2,
+        now: noonIst(2026, 12, 28),
+      }),
+    ).toBeNull();
+  });
+
+  test("an unpaid bill after its due date is counted", () => {
+    expect(
+      unpaidBillDays({ dueDay: 20, cycleStart, billPaise, creditsPaise: 0, now: noonIst(2026, 12, 30) }),
+    ).toBe(10);
+    expect(dueText(21, 10)).toBe("Overdue by 10 days · no payment recorded");
   });
 });

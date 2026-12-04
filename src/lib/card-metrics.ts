@@ -4,7 +4,9 @@
  * Pure and IST-only so a unit test can pin it. `daysToDue` counts to the next
  * occurrence of the due day (0 today, 30 or 31 the day after); `overdueDays`
  * measures how late the bill that follows the current statement is, which is a
- * different question and must not be folded into a negative countdown.
+ * different question and must not be folded into a negative countdown. Neither
+ * is a claim about a bank's bill: `unpaidBillDays` refuses to call a card late
+ * unless the ledger shows both a bill and no matching payment.
  */
 import { istDate, istDayParts } from "@/lib/dates";
 
@@ -43,8 +45,34 @@ export function daysToDue(dueDay: number | null, now: Date = new Date()): number
 }
 
 /**
+ * A card is never billed due a few days after its statement: issuers allow
+ * roughly a fortnight or more. When the due day falls inside this window it
+ * belongs to the following month — a statement on the 15th with a due day of
+ * 20 is due on the 20th of the next month, not five days later.
+ */
+export const MIN_STATEMENT_GRACE_DAYS = 10;
+
+/** The date the statement raised on `statementDate` must be paid by. */
+export function statementDueDate(dueDay: number, statementDate: Date): Date {
+  const start = istDayParts(statementDate);
+  let year = start.year;
+  let month = start.month;
+  let due = istDate(year, month, dueDay);
+  while (due.getTime() - statementDate.getTime() < MIN_STATEMENT_GRACE_DAYS * DAY_MS) {
+    if (month === 12) {
+      year += 1;
+      month = 1;
+    } else {
+      month += 1;
+    }
+    due = istDate(year, month, dueDay);
+  }
+  return due;
+}
+
+/**
  * Days the bill raised by the statement at `cycleStart` is past its due date.
- * Null until that date passes, so a card is never called overdue early.
+ * Null until that date passes, so a card is never called late early.
  */
 export function overdueDays(
   dueDay: number | null,
@@ -53,21 +81,37 @@ export function overdueDays(
 ): number | null {
   if (dueDay === null) return null;
 
-  const start = istDayParts(cycleStart);
-  let due = istDate(start.year, start.month, dueDay);
-  if (due.getTime() < cycleStart.getTime()) {
-    due = start.month === 12 ? istDate(start.year + 1, 1, dueDay) : istDate(start.year, start.month + 1, dueDay);
-  }
-
+  const due = statementDueDate(dueDay, cycleStart);
   const todayParts = istDayParts(now);
   const today = istDate(todayParts.year, todayParts.month, todayParts.day);
   const days = Math.round((today.getTime() - due.getTime()) / DAY_MS);
   return days > 0 ? days : null;
 }
 
-/** "Due today" / "Due in 6 days" / "Overdue by 2 days"; null when unknown. */
+/**
+ * How late a bill really is, which needs evidence of one. `billPaise` is the
+ * previous statement's spend and `creditsPaise` everything paid back into the
+ * card since that statement. No recorded spend means nothing was billed, so
+ * silence beats a guess; half the bill paid is a minimum-due payment or a
+ * refund, not a missed bill.
+ */
+export function unpaidBillDays(input: {
+  dueDay: number | null;
+  cycleStart: Date;
+  billPaise: number;
+  creditsPaise: number;
+  now?: Date;
+}): number | null {
+  if (input.billPaise <= 0) return null;
+  if (input.creditsPaise * 2 >= input.billPaise) return null;
+  return overdueDays(input.dueDay, input.cycleStart, input.now);
+}
+
+/** "Due today" / "Due in 6 days" / "Overdue by 2 days · no payment recorded". */
 export function dueText(days: number | null, overdue: number | null): string | null {
-  if (overdue !== null && overdue > 0) return `Overdue by ${overdue} ${overdue === 1 ? "day" : "days"}`;
+  if (overdue !== null && overdue > 0) {
+    return `Overdue by ${overdue} ${overdue === 1 ? "day" : "days"} · no payment recorded`;
+  }
   if (days === null) return null;
   if (days === 0) return "Due today";
   return `Due in ${days} ${days === 1 ? "day" : "days"}`;
