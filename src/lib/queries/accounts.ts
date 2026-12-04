@@ -1,7 +1,7 @@
 import "server-only";
 import { Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
-import { daysToDue, unpaidBillDays, utilisationBasisPoints } from "@/lib/card-metrics";
+import { billDueInDays, unpaidBillDays, utilisationBasisPoints } from "@/lib/card-metrics";
 import { cardCycleKey, isCardBillChannel, settles } from "@/lib/card-payments";
 import { currentCardCycle, istDate, istDayParts, yearMonthInIst } from "@/lib/dates";
 import type { Account, CardPayment, Txn } from "@/lib/types";
@@ -14,7 +14,10 @@ export interface AccountWithSpend extends Account {
   billPaise: number;
   /** spend ÷ limit × 10 000; null when the account has no usable limit. */
   utilisationBasisPoints: number | null;
-  /** Whole IST days to the next due day; 0 on the day. */
+  /**
+   * Whole IST days to the current statement's due date; null when the ledger
+   * sees no bill, a bill payment is recorded, or that date has passed.
+   */
   daysToDue: number | null;
   /** Days a bill the ledger can see is past due; null when there is none. */
   overdueDays: number | null;
@@ -94,11 +97,7 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
   );
 
   const [rows, links] = await Promise.all([
-    collections
-      .txn()
-      .where("occurredAt", ">=", Timestamp.fromDate(fetchStart))
-      .limit(5000)
-      .get(),
+    collections.txn().where("occurredAt", ">=", Timestamp.fromDate(fetchStart)).limit(5000).get(),
     linkRefs.length > 0
       ? collections.cardPayments().firestore.getAll(...linkRefs)
       : Promise.resolve([]),
@@ -107,7 +106,9 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
     .map((doc) => ({ ...doc.data(), id: doc.id }))
     .filter((txn) => !txn.deletedAt);
   const txnById = new Map(txns.map((txn) => [txn.id, txn]));
-  const linksById = new Map(links.filter((doc) => doc.exists).map((doc) => [doc.id, doc.data() as CardPayment]));
+  const linksById = new Map(
+    links.filter((doc) => doc.exists).map((doc) => [doc.id, doc.data() as CardPayment]),
+  );
 
   return accounts.map((account) => {
     const cycle = cycles.get(account.id);
@@ -146,14 +147,33 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
     const paidTxn = link?.paymentTxnId ? txnById.get(link.paymentTxnId) : undefined;
     const payer = paidTxn?.accountId ? accountsById.get(paidTxn.accountId) : undefined;
 
+    // A payment found against this statement ends the countdown, whichever
+    // side of the ledger it landed on: there is nothing left to chase. A card-
+    // side credit only counts when it can be the whole bill, so a small refund
+    // does not hide a due date that is still coming.
+    const hasBillPayment = paidPaise > 0 || (bill > 0 && credits * 2 >= bill);
+    // The countdown belongs to a statement the ledger can see: a card the
+    // statement billed nothing has nothing to pay, so it says nothing rather
+    // than repeating a date for every card that shares a due day.
+    const dueDays =
+      account.kind === "credit_card" &&
+      account.dueDay !== null &&
+      cycle !== undefined &&
+      bill > 0 &&
+      !hasBillPayment
+        ? billDueInDays(account.dueDay, cycle.window.start, now)
+        : null;
+
     return {
       ...account,
       cycle: cycle ? cycleLabel(cycle.window) : "This month",
       cycleSpendPaise: spent,
       billPaise: bill,
       utilisationBasisPoints:
-        account.kind === "credit_card" ? utilisationBasisPoints(spent, account.creditLimitPaise) : null,
-      daysToDue: account.kind === "credit_card" ? daysToDue(account.dueDay, now) : null,
+        account.kind === "credit_card"
+          ? utilisationBasisPoints(spent, account.creditLimitPaise)
+          : null,
+      daysToDue: dueDays !== null && dueDays >= 0 ? dueDays : null,
       overdueDays: cycle
         ? unpaidBillDays({
             dueDay: account.dueDay,
@@ -165,9 +185,7 @@ export async function listAccountsWithSpend(): Promise<AccountWithSpend[]> {
         : null,
       paidPaise,
       paidOn: link ? link.paidOn.toDate() : null,
-      paidFrom: payer
-        ? `${payer.name}${payer.last4 ? ` ••${payer.last4}` : ""}`
-        : null,
+      paidFrom: payer ? `${payer.name}${payer.last4 ? ` ••${payer.last4}` : ""}` : null,
       isSettled: link ? settles(paidPaise, bill) : false,
       cycleStart: cycle ? cycle.key : null,
     };

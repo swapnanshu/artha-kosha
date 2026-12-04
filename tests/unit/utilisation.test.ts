@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  daysToDue,
+  billDueInDays,
   dueText,
   overdueDays,
   statementDueDate,
@@ -45,24 +45,40 @@ describe("utilisation", () => {
 
 describe("due countdown", () => {
   test("no due day means no countdown", () => {
-    expect(daysToDue(null, noonIst(2026, 12, 4))).toBeNull();
+    expect(billDueInDays(null, istDate(2026, 11, 15), noonIst(2026, 12, 4))).toBeNull();
     expect(dueText(null, null)).toBeNull();
   });
 
-  test("the due day itself is 0", () => {
-    expect(daysToDue(10, noonIst(2026, 12, 10))).toBe(0);
+  test("the statement's due date itself is 0", () => {
+    expect(billDueInDays(20, istDate(2026, 11, 15), noonIst(2026, 12, 20))).toBe(0);
     expect(dueText(0, null)).toBe("Due today");
   });
 
-  test("the day after rolls to next month's due day", () => {
-    expect(daysToDue(10, noonIst(2026, 12, 11))).toBe(30);
+  test("the countdown runs to the due date the statement was raised with", () => {
+    // HDFC: statement 15 Nov, due day 20 is only five days later, so the bill
+    // is due 20 Dec. On 4 Dec that is 16 days away, not the next 20th of any
+    // calendar month.
+    expect(billDueInDays(20, istDate(2026, 11, 15), noonIst(2026, 12, 4))).toBe(16);
+    expect(dueText(16, null)).toBe("Due in 16 days");
     expect(dueText(1, null)).toBe("Due in 1 day");
-    expect(dueText(6, null)).toBe("Due in 6 days");
+  });
+
+  test("two cards sharing a due day differ when their statements do", () => {
+    // Both are due on the 5th, but the bill raised on 20 Nov is due 5 Dec and
+    // the one raised on 1 Dec is not due until 5 Jan.
+    expect(billDueInDays(5, istDate(2026, 11, 20), noonIst(2026, 12, 4))).toBe(1);
+    expect(billDueInDays(5, istDate(2026, 12, 1), noonIst(2026, 12, 4))).toBe(32);
+  });
+
+  test("a passed due date is negative and is not a countdown", () => {
+    // ICICI: statement 12 Nov with a due day of 2 is due 2 Dec.
+    expect(billDueInDays(2, istDate(2026, 11, 12), noonIst(2026, 12, 4))).toBe(-2);
+    expect(dueText(-2, null)).toBeNull();
   });
 
   test("a 31st due day clamps to the month end", () => {
-    // 15 Feb 2026 to 28 Feb 2026.
-    expect(daysToDue(31, noonIst(2026, 2, 15))).toBe(13);
+    // Statement 1 Feb 2026, due day 31: 28 Feb 2026 is 13 days after 15 Feb.
+    expect(billDueInDays(31, istDate(2026, 2, 1), noonIst(2026, 2, 15))).toBe(13);
   });
 });
 
@@ -94,13 +110,21 @@ describe("statement due date", () => {
   });
 
   test("a normal grace period stays in the statement's month", () => {
-    expect(statementDueDate(20, istDate(2026, 12, 3)).toISOString()).toBe(istDate(2026, 12, 20).toISOString());
-    expect(statementDueDate(2, istDate(2026, 11, 12)).toISOString()).toBe(istDate(2026, 12, 2).toISOString());
-    expect(statementDueDate(10, istDate(2026, 11, 26)).toISOString()).toBe(istDate(2026, 12, 10).toISOString());
+    expect(statementDueDate(20, istDate(2026, 12, 3)).toISOString()).toBe(
+      istDate(2026, 12, 20).toISOString(),
+    );
+    expect(statementDueDate(2, istDate(2026, 11, 12)).toISOString()).toBe(
+      istDate(2026, 12, 2).toISOString(),
+    );
+    expect(statementDueDate(10, istDate(2026, 11, 26)).toISOString()).toBe(
+      istDate(2026, 12, 10).toISOString(),
+    );
   });
 
   test("a December statement rolls into the next year", () => {
-    expect(statementDueDate(20, istDate(2026, 12, 15)).toISOString()).toBe(istDate(2027, 1, 20).toISOString());
+    expect(statementDueDate(20, istDate(2026, 12, 15)).toISOString()).toBe(
+      istDate(2027, 1, 20).toISOString(),
+    );
   });
 });
 
@@ -109,12 +133,26 @@ describe("a bill is only late when the ledger can see one", () => {
   const billPaise = 41_200_00;
 
   test("no recorded spend means nothing was billed, so no warning", () => {
-    expect(unpaidBillDays({ dueDay: 20, cycleStart, billPaise: 0, creditsPaise: 0, now: noonIst(2026, 12, 4) })).toBeNull();
+    expect(
+      unpaidBillDays({
+        dueDay: 20,
+        cycleStart,
+        billPaise: 0,
+        creditsPaise: 0,
+        now: noonIst(2026, 12, 4),
+      }),
+    ).toBeNull();
   });
 
   test("the HDFC bill is not late until 20 December", () => {
     expect(
-      unpaidBillDays({ dueDay: 20, cycleStart, billPaise, creditsPaise: 0, now: noonIst(2026, 12, 4) }),
+      unpaidBillDays({
+        dueDay: 20,
+        cycleStart,
+        billPaise,
+        creditsPaise: 0,
+        now: noonIst(2026, 12, 4),
+      }),
     ).toBeNull();
   });
 
@@ -144,7 +182,13 @@ describe("a bill is only late when the ledger can see one", () => {
 
   test("an unpaid bill after its due date is counted", () => {
     expect(
-      unpaidBillDays({ dueDay: 20, cycleStart, billPaise, creditsPaise: 0, now: noonIst(2026, 12, 30) }),
+      unpaidBillDays({
+        dueDay: 20,
+        cycleStart,
+        billPaise,
+        creditsPaise: 0,
+        now: noonIst(2026, 12, 30),
+      }),
     ).toBe(10);
     expect(dueText(21, 10)).toBe("Overdue by 10 days · no payment recorded");
   });

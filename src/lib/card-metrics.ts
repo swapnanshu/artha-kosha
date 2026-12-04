@@ -1,12 +1,13 @@
 /**
  * Credit-card maths: utilisation and the due countdown.
  *
- * Pure and IST-only so a unit test can pin it. `daysToDue` counts to the next
- * occurrence of the due day (0 today, 30 or 31 the day after); `overdueDays`
- * measures how late the bill that follows the current statement is, which is a
- * different question and must not be folded into a negative countdown. Neither
- * is a claim about a bank's bill: `unpaidBillDays` refuses to call a card late
- * unless the ledger shows both a bill and no matching payment.
+ * Pure and IST-only so a unit test can pin it. `billDueInDays` counts to the
+ * due date of the statement that opened the cycle, never to the next calendar
+ * occurrence of the due day: two cards sharing a due day are not due together.
+ * `overdueDays` measures how late that same bill is, which is a different
+ * question and must not be folded into a negative countdown. Neither is a claim
+ * about a bank's bill: `unpaidBillDays` refuses to call a card late unless the
+ * ledger shows both a bill and no matching payment.
  */
 import { istDate, istDayParts } from "@/lib/dates";
 
@@ -29,19 +30,6 @@ export function utilisationBand(basisPoints: number): UtilisationBand {
   if (basisPoints > 7_000) return "warning";
   if (basisPoints >= 3_000) return "primary";
   return "neutral";
-}
-
-/** Whole IST days to the next due day: 0 on the day, 1–31 otherwise. */
-export function daysToDue(dueDay: number | null, now: Date = new Date()): number | null {
-  if (dueDay === null) return null;
-
-  const { year, month, day } = istDayParts(now);
-  const today = istDate(year, month, day);
-  let due = istDate(year, month, dueDay);
-  if (due.getTime() < today.getTime()) {
-    due = month === 12 ? istDate(year + 1, 1, dueDay) : istDate(year, month + 1, dueDay);
-  }
-  return Math.round((due.getTime() - today.getTime()) / DAY_MS);
 }
 
 /**
@@ -68,6 +56,28 @@ export function statementDueDate(dueDay: number, statementDate: Date): Date {
     due = istDate(year, month, dueDay);
   }
   return due;
+}
+
+/**
+ * Whole IST days from today to the due date of the statement raised at
+ * `cycleStart`: 0 on the day, negative once it has passed, null without a due
+ * day.
+ *
+ * The statement decides what is due, not the calendar. Counting to the next
+ * `dueDay` says "Due in 16 days" for every card that shares a due day, even
+ * where that cycle's statement is already settled or its due date is behind us.
+ */
+export function billDueInDays(
+  dueDay: number | null,
+  cycleStart: Date,
+  now: Date = new Date(),
+): number | null {
+  if (dueDay === null) return null;
+
+  const { year, month, day } = istDayParts(now);
+  const today = istDate(year, month, day);
+  const due = statementDueDate(dueDay, cycleStart);
+  return Math.round((due.getTime() - today.getTime()) / DAY_MS);
 }
 
 /**
@@ -112,7 +122,9 @@ export function dueText(days: number | null, overdue: number | null): string | n
   if (overdue !== null && overdue > 0) {
     return `Overdue by ${overdue} ${overdue === 1 ? "day" : "days"} · no payment recorded`;
   }
-  if (days === null) return null;
+  // A passed due date is only news when the ledger has a bill to report as
+  // late; a negative countdown on its own would invent a debt.
+  if (days === null || days < 0) return null;
   if (days === 0) return "Due today";
   return `Due in ${days} ${days === 1 ? "day" : "days"}`;
 }
