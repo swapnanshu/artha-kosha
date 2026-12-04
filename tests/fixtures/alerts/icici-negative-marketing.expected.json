@@ -1,0 +1,20 @@
+{
+  "from": "icici",
+  "subject": "Amazing offers using your Visa Credit Card XXXX",
+  "receivedAt": "2026-06-07T06:10:06.000Z",
+  "expected": {
+    "amountPaise": null,
+    "direction": null,
+    "merchantRaw": "MERCHANT_EIGHT",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
+    "templateId": "icici",
+    "templateVersion": 1
+  }
+}

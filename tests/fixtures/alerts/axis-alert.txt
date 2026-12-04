@@ -1,0 +1,64 @@
+Axis Bank 
+ 
+ Dear NAME, 
+ Please find enclosed your credit card statement for DECEMBER 2025. 
+ Total Amount Due 
+ INR Minimum Amount Due 
+(INR) Payment Due Date 
+ (DD-MM-YYYY) 
+ 3129.78 Dr 3129.78 Dr 04/01/2026 
+ 
+ How do I access my statement? 
+ You can use any one of the options below to access your statement 
+ Option 1: Enter the first four letters of your name in MERCHANT_FOUR (as it appears on your credit card account. Avoid spaces and periods, if any) and your date of birth in DDMM format. 
+ For example: 
+ Name
+C.K. Ajay Kumar + Date of Birth
+11.02.1985 
+ Password REF0000000001 
+ 
+ 
+ Option 2: Enter the first four letters of your name in MERCHANT_FOUR (as it appears on your credit card account. Ignore spaces and periods, if any) and the last four digits of your credit card number. 
+ Name
+ C.K. Ajay Kumar + credit card number
+ XXXX 
+ Password REF0000000001 
+ 
+ 
+ 
+ Warm regards,
+NAME & pay your credit card bills using Mobile Banking App, open 
+ 
+ 
+ 
+ 
+ 
+ Need Help? 
+ 
+ visit axisbank.com/support 
+ Call 1-860-500-XXXX/1-860-419-XXXX (charges applicable as per service provider) 
+ Most important terms and conditions 
+ 
+ 
+ 
+ Interest will be applicable if your total amount due is not paid on or before the due date. 
+ Make Big Purchases on Axis Bank Credit Card and convert the purchases above INR 1,500 into easy EMIs.
+ Click here for instant conversion. 
+ NOTE: You need Adobe Acrobat Reader version 6.0 or above to view the statement. 
+If you do not have it, please visit here to download for free the bank website . 
+ 
+ 
+ 
+ BE MERCHANT_FIVE 
+ 
+ 
+ 
+ 
+ the bank website 
+ 
+ 
+ This e-mail is confidential. It may also be legally privileged. If you are not the addressee, you may not copy, forward, disclose or use any part of it. Internet communications cannot be guaranteed to be timely, secure, error or virus-free. The sender does not accept liability for any errors or omissions. We maintain strict security standards and procedures to prevent unauthorised access to information about you. Know more >> 
+ Copyright Axis Bank Ltd. All rights reserved. Terms & Conditions apply. 
+ Please do not share your Internet Banking details, such as user ID/password or your Credit/Debit Card number/CVV/OTP with anyone, either over phone or through email. 
+ RBI never deals with individuals for Savings Account, Current Account, Credit Card, Debit Card, etc. Don?t be victim to such offers coming to you on phone or email in the name of RBI. 
+ Axis Bank is only communicating the offers extended by merchants to its customers and not selling any of these products/services. Axis Bank is neither guaranteeing nor making any representation about the quality of the product/services.

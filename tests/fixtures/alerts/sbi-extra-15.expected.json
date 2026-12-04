@@ -1,0 +1,20 @@
+{
+  "from": "sbi",
+  "subject": "",
+  "receivedAt": "2026-11-21T09:40:54.000Z",
+  "expected": {
+    "amountPaise": 371200,
+    "direction": "debit",
+    "merchantRaw": "MERCHANT_EIGHTEEN",
+    "last4": null,
+    "paymentMode": "debit_card",
+    "referenceId": "REF0000000001",
+    "occurredAt": "2026-11-21T09:40:00.000Z",
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "parsed",
+    "confidence": 0.9,
+    "templateId": "sbi",
+    "templateVersion": 1
+  }
+}

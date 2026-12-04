@@ -1,0 +1,20 @@
+{
+  "from": "indusind",
+  "subject": "e-Mandate Registration Success",
+  "receivedAt": "2026-09-02T12:24:16.000Z",
+  "expected": {
+    "amountPaise": 755000,
+    "direction": "debit",
+    "merchantRaw": "MERCHANT_NINE",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "parsed",
+    "confidence": 0.9,
+    "templateId": "indusind",
+    "templateVersion": 1
+  }
+}

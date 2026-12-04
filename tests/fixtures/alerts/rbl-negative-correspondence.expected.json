@@ -1,0 +1,20 @@
+{
+  "from": "rbl",
+  "subject": "",
+  "receivedAt": "2026-09-25T09:35:48.000Z",
+  "expected": {
+    "amountPaise": null,
+    "direction": null,
+    "merchantRaw": "MERCHANT_TWELVE",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": "REF0000000001",
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
+    "templateId": "rbl",
+    "templateVersion": 1
+  }
+}

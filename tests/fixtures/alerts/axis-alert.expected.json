@@ -1,0 +1,20 @@
+{
+  "from": "axis",
+  "subject": "Flipkart Axis Bank Credit Card Statement ending XXXX - December 2025",
+  "receivedAt": "2025-12-16T12:22:45.000Z",
+  "expected": {
+    "amountPaise": 150000,
+    "direction": "debit",
+    "merchantRaw": null,
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
+    "templateId": "axis",
+    "templateVersion": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "from": "paytm",
+  "subject": "",
+  "receivedAt": "2026-08-26T15:59:26.000Z",
+  "expected": {
+    "amountPaise": 4000,
+    "direction": "credit",
+    "merchantRaw": null,
+    "last4": null,
+    "paymentMode": "other",
+    "referenceId": null,
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "unparsed",
+    "confidence": 0.1,
+    "templateId": "paytm",
+    "templateVersion": 1
+  }
+}

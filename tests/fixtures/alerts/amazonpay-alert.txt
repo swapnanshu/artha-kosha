@@ -1,0 +1,13 @@
+Hi NAME,
+
+Your refund of ₹15.0 for MERCHANT_TWO is Completed
+
+Amount:    ₹15.0
+Payment date:    Wednesday, 23 September, 2026 14:17:26 PM IST
+
+Terms and Conditions: the bank website
+
+This email was sent from an email address that can't receive emails. Please don't reply to this email.
+
+Thank you,
+Amazon Pay

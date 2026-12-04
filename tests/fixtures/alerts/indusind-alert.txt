@@ -1,0 +1,7 @@
+
+e-Mandate Registration Success
+Dear NAME,AutoPay facility has been successfully activated on your IndusInd Bank Credit Card XXXX for INR 7550.00, from MERCHANT_NINE. An initial amount of INR 589.00 has been debited from your Card account.  MERCHANT_NINE can initiate subsequent transactions for a maximum amount of upto INR 7550.00. Please note, you will receive a notification with the transaction amount prior to any subsequent debits initiated by MERCHANT_NINE.You can manage/cancel your AutoPay facility with ID REF0000000001 via the bank website Billdesk SupportThis is an automated message. Please do NOT reply to this e-mail.IndusInd Bank Ltd.
+.
+
+
+

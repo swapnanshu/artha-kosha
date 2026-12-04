@@ -1,0 +1,20 @@
+{
+  "from": "icici",
+  "subject": "Transaction Success notification for Standing Instruction on your ICICI Bank Credit Card",
+  "receivedAt": "2025-12-18T20:48:06.000Z",
+  "expected": {
+    "amountPaise": 21000,
+    "direction": "credit",
+    "merchantRaw": "MERCHANT_SIX",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": "2025-12-18T18:30:00.000Z",
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "parsed",
+    "confidence": 0.9,
+    "templateId": "icici",
+    "templateVersion": 1
+  }
+}

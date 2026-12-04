@@ -1,0 +1,20 @@
+{
+  "from": "icici",
+  "subject": "Rewards on every transaction using ICICI Bank Visa Credit Card XXXX",
+  "receivedAt": "2026-06-06T10:38:14.000Z",
+  "expected": {
+    "amountPaise": null,
+    "direction": "debit",
+    "merchantRaw": "MERCHANT_EIGHT",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": null,
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
+    "templateId": "icici",
+    "templateVersion": 1
+  }
+}

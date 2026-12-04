@@ -50,6 +50,18 @@ const SENDERS: Array<{ id: string; pattern: RegExp; institution: string | null }
   { id: "yes", pattern: /yesbank|yes bank/i, institution: "Yes" },
   { id: "amex", pattern: /americanexpress|amex/i, institution: "Amex" },
   { id: "paytm", pattern: /paytm/i, institution: null },
+  // Not held today; listed so a new card or account is recognised on its
+  // first alert instead of landing under `generic`.
+  { id: "sbm", pattern: /sbm/i, institution: "SBM" },
+  { id: "federal", pattern: /federalbank|federal bank/i, institution: "Federal" },
+  { id: "idbi", pattern: /idbi/i, institution: "IDBI" },
+  { id: "bob", pattern: /bankofbaroda|bank of baroda/i, institution: "Bank of Baroda" },
+  { id: "union", pattern: /unionbank|union bank/i, institution: "Union" },
+  { id: "canara", pattern: /canarabank|canara bank/i, institution: "Canara" },
+  { id: "hsbc", pattern: /hsbc/i, institution: "HSBC" },
+  { id: "scb", pattern: /standardchartered|standard chartered|scb/i, institution: "Standard Chartered" },
+  { id: "dbs", pattern: /dbsbank|dbs bank/i, institution: "DBS" },
+  { id: "bandhan", pattern: /bandhan/i, institution: "Bandhan" },
 ];
 
 export function senderTemplate(from: string | null): { id: string; institution: string | null } {

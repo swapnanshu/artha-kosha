@@ -1,0 +1,20 @@
+{
+  "from": "aubank",
+  "subject": "",
+  "receivedAt": "2026-07-05T07:06:56.000Z",
+  "expected": {
+    "amountPaise": 26700,
+    "direction": "debit",
+    "merchantRaw": "MERCHANT_THREE",
+    "last4": null,
+    "paymentMode": "credit_card",
+    "referenceId": null,
+    "occurredAt": "2026-07-04T18:30:00.000Z",
+    "isCardBillPayment": false,
+    "isSelfTransfer": false,
+    "parseStatus": "parsed",
+    "confidence": 0.9,
+    "templateId": "au",
+    "templateVersion": 1
+  }
+}

@@ -1,0 +1,43 @@
+AU Small Finance Bank 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+ 
+ 
+ 
+
+ 
+ 
+
+ Dear NAME,
+
+
+ Namaskar!
+
+
+ INR 267.00 were spent on your AU Bank Credit Card XXXX at MERCHANT_THREE on 05-07-2026 at 12:36:51 pm. Click to know the available balance the bank website 
+
+
+ If the transaction was not done by you, please call REF0000000001 immediately or SMS PBLOCK XXXX to REF0000000001. You may also visit AU0101 app to block the card by following the below steps : 
+
+ - Login to AU0101 App
+
+ - Select Credit Card Tab
+
+ - Manage Credit Card< br/> - Block/Unblock Credit Card
+
+
+ Note: Convert your transaction of INR 2000 & above into small EMIs. Click the bank website T& C apply.
+
+
+ Warm Regards,
+NAME Bank

@@ -1,0 +1,170 @@
+TranSaction alert Email Document 
+ 
+ 
+ 
+
+ 
+ 
+ -->
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+ 
+
+ 
+ 
+ 
+
+ 
+
+ 
+ 
+ Transaction Alert Message 
+
+ Nov 21, 2026, 13:45 
+ 
+
+ 
+
+ 
+
+ 
+
+ 
+
+ 
+ 
+ 
+ 
+ 
+ 
+
+ 
+ 
+ 
+
+ 
+ 
+ 
+
+ 
+ 
+
+ 
+
+ 
+ 
+ 
+ Dear NAME,
+
+ 
+
+ 
+
+ 
+
+ 
+ 
+ 
+ The below transaction has been done using your SBI debit card.
+
+ 
+
+ 
+
+ 
+
+ 
+ 
+ 
+ 
+ 
+ 
+ Description 
+ Value 
+ 
+
+ 
+ Terminal Owner Name 
+ MERCHANT_EIGHTEEN 
+ 
+
+ 
+ Terminal Id 
+ REF0000000001 
+ 
+
+ 
+ Date & Time 
+ Nov 21, 2026, 13:45 
+ 
+
+ 
+ Transaction Number 
+ REF0000000001 
+ 
+
+ 
+ Amount (INR) 
+ 30042.00 
+ 
+
+ 
+ Last 4 Digit of Card 
+ XXXX 
+ 
+
+ 
+ Transaction Type 
+ PURCHASE 
+ 
+
+ 
+ Channel 
+ POS / ECOM 
+ 
+
+ 
+ City 
+ Gurgaon 
+ 
+
+ 
+ Location 
+ MERCHANT_EIGHTEEN 
+ 
+
+ 
+ 
+ 
+
+ 
+
+ 
+
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ If not done by you, forward this email from email id registered with SBI to 
+ EMAIL 
+ to block your card. You may also call 
+ 1-800-XXXX or +91-XXXX 
+ 
+ 
+ 
+ -->
