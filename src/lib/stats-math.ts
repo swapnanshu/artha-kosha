@@ -7,6 +7,9 @@
 /** A real key, never a null case: the ledger groups "no category" under it. */
 export const UNCATEGORISED = "uncategorised";
 
+/** A real key too: a row that arrived before its account existed still moved. */
+export const UNASSIGNED_ACCOUNT = "unassigned";
+
 export type StatsCategoryKind = "expense" | "income" | "transfer" | "investment" | "uncategorised";
 
 export type CategoryKindLookup = (categoryId: string | null) => StatsCategoryKind;
@@ -16,6 +19,7 @@ export interface StatsTxn {
   amountPaise: number;
   direction: "debit" | "credit";
   categoryId: string | null;
+  accountId?: string | null;
   paymentMode: string;
   splits?: ReadonlyArray<{ amountPaise: number; categoryId: string | null }> | null;
 }
@@ -27,6 +31,12 @@ export interface StatsDelta {
   txnCount: number;
   byCategory: Record<string, number>;
   byMode: Record<string, number>;
+  /**
+   * Signed paise per account (credits − debits), keyed by account id or
+   * `unassigned`. Kept out of `byCategory` because it answers a different
+   * question: what moved through which account, not what the money was for.
+   */
+  byAccount: Record<string, number>;
 }
 
 export function emptyDelta(): StatsDelta {
@@ -37,6 +47,7 @@ export function emptyDelta(): StatsDelta {
     txnCount: 0,
     byCategory: {},
     byMode: {},
+    byAccount: {},
   };
 }
 
@@ -49,6 +60,10 @@ function bump(map: Record<string, number>, key: string, amount: number): void {
  * credit-card bill payments) are counted in the ledger but never as inflow or
  * outflow, because that money never left the owner.
  *
+ * `byAccount` is computed first and deliberately includes transfers: a card
+ * bill paid from a bank account is money leaving that bank and clearing that
+ * card, and a balance that ignored it would be wrong on both sides.
+ *
  * Split lines only stand in for the row when they add up to its amount: a
  * mismatch (a script, a manual fix, a bad import) would otherwise make
  * `byCategory` disagree with the month's categorized total, so the row falls
@@ -56,6 +71,12 @@ function bump(map: Record<string, number>, key: string, amount: number): void {
  */
 export function contributionOf(txn: StatsTxn, kindOf: CategoryKindLookup): StatsDelta {
   const delta = emptyDelta();
+
+  // Signed movement, before the transfer early return. Credits add, debits
+  // subtract; a card balance therefore reads negative when money is owed.
+  const signed = txn.direction === "credit" ? txn.amountPaise : -txn.amountPaise;
+  bump(delta.byAccount, txn.accountId || UNASSIGNED_ACCOUNT, signed);
+
   const kind = kindOf(txn.categoryId);
   if (kind === "transfer") return delta;
 
@@ -98,6 +119,9 @@ export function addDelta(target: StatsDelta, delta: StatsDelta, sign: 1 | -1): v
   for (const [key, value] of Object.entries(delta.byMode)) {
     bump(target.byMode, key, sign * value);
   }
+  for (const [key, value] of Object.entries(delta.byAccount)) {
+    bump(target.byAccount, key, sign * value);
+  }
 }
 
 export function isEmptyDelta(delta: StatsDelta): boolean {
@@ -107,7 +131,8 @@ export function isEmptyDelta(delta: StatsDelta): boolean {
     delta.outflowInvestmentPaise === 0 &&
     delta.txnCount === 0 &&
     Object.keys(delta.byCategory).length === 0 &&
-    Object.keys(delta.byMode).length === 0
+    Object.keys(delta.byMode).length === 0 &&
+    Object.keys(delta.byAccount).length === 0
   );
 }
 
@@ -119,6 +144,7 @@ export interface StatsFieldDelta {
   txnCount?: number;
   byCategory?: Record<string, number>;
   byMode?: Record<string, number>;
+  byAccount?: Record<string, number>;
 }
 
 /**
@@ -147,6 +173,12 @@ export function deltaFields(delta: StatsDelta, sign: 1 | -1): StatsFieldDelta {
     if (value !== 0) byMode[key] = sign * value;
   }
   if (Object.keys(byMode).length > 0) fields.byMode = byMode;
+
+  const byAccount: Record<string, number> = {};
+  for (const [key, value] of Object.entries(delta.byAccount)) {
+    if (value !== 0) byAccount[key] = sign * value;
+  }
+  if (Object.keys(byAccount).length > 0) fields.byAccount = byAccount;
 
   return fields;
 }

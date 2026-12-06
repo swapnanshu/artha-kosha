@@ -53,9 +53,16 @@ describe("contributionOf", () => {
     expect(delta.outflowLivingPaise).toBe(0);
   });
 
-  test("a transfer is ledger-only: it contributes nothing to the month", () => {
-    const delta = contributionOf(txn({ categoryId: "card-bill" }), kindOf);
-    expect(isEmptyDelta(delta)).toBe(true);
+  test("a transfer is ledger-only for the month but still moves its account", () => {
+    const delta = contributionOf(txn({ categoryId: "card-bill", accountId: "hdfc-savings" }), kindOf);
+    expect(delta.inflowPaise).toBe(0);
+    expect(delta.outflowLivingPaise).toBe(0);
+    expect(delta.outflowInvestmentPaise).toBe(0);
+    expect(delta.txnCount).toBe(0);
+    expect(delta.byCategory).toEqual({});
+    expect(delta.byMode).toEqual({});
+    expect(delta.byAccount).toEqual({ "hdfc-savings": -10_000 });
+    expect(isEmptyDelta(delta)).toBe(false);
   });
 
   test("matching split lines drive byCategory", () => {
@@ -86,6 +93,48 @@ describe("contributionOf", () => {
     expect(delta.byCategory).toEqual({ food: 10_000 });
     const total = Object.values(delta.byCategory).reduce((sum, value) => sum + value, 0);
     expect(total).toBe(10_000);
+  });
+});
+
+describe("byAccount", () => {
+  test("a debit subtracts from its account and a credit adds", () => {
+    expect(contributionOf(txn({ accountId: "hdfc-savings" }), kindOf).byAccount).toEqual({
+      "hdfc-savings": -10_000,
+    });
+    expect(
+      contributionOf(
+        txn({ accountId: "hdfc-savings", direction: "credit", categoryId: "salary" }),
+        kindOf,
+      ).byAccount,
+    ).toEqual({ "hdfc-savings": 10_000 });
+  });
+
+  test("a row with no account lands under unassigned", () => {
+    expect(contributionOf(txn(), kindOf).byAccount).toEqual({ unassigned: -10_000 });
+  });
+
+  test("a transfer moves both of the owner's accounts", () => {
+    const out = contributionOf(txn({ categoryId: "card-bill", accountId: "hdfc-savings" }), kindOf);
+    const into = contributionOf(
+      txn({ categoryId: "card-bill", accountId: "icici-card", direction: "credit" }),
+      kindOf,
+    );
+    expect(out.byAccount).toEqual({ "hdfc-savings": -10_000 });
+    expect(into.byAccount).toEqual({ "icici-card": 10_000 });
+    expect(out.outflowLivingPaise + into.inflowPaise).toBe(0);
+  });
+
+  test("adding then subtracting returns byAccount to zero", () => {
+    const delta = contributionOf(txn({ accountId: "hdfc-savings" }), kindOf);
+    const running = emptyDelta();
+    addDelta(running, delta, 1);
+    addDelta(running, delta, -1);
+    expect(running.byAccount["hdfc-savings"]).toBe(0);
+  });
+
+  test("deltaFields nests byAccount as a map and drops zeros", () => {
+    const fields = deltaFields(contributionOf(txn({ accountId: "hdfc-savings" }), kindOf), 1);
+    expect(fields.byAccount).toEqual({ "hdfc-savings": -10_000 });
   });
 });
 

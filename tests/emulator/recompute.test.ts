@@ -15,21 +15,26 @@ interface Seed {
   categoryId: string;
   paymentMode: PaymentMode;
   amountPaise: number;
+  accountId: string | null;
 }
 
 /** A row factory with one of each kind, so the three counters all get fed. */
 function seedAt(index: number): Seed {
   const amountPaise = 1_000 + index;
   const paymentMode = index % 2 === 0 ? "upi" : "credit_card";
-  if (index % 10 === 0) return { direction: "credit", categoryId: "salary", paymentMode, amountPaise };
+  // Three shapes, so byAccount sees a bank, a card and an unassigned row.
+  const accountId = index % 3 === 0 ? "hdfc-savings" : index % 3 === 1 ? "icici-card" : null;
+  if (index % 10 === 0) {
+    return { direction: "credit", categoryId: "salary", paymentMode, amountPaise, accountId };
+  }
   if (index % 10 === 1) {
-    return { direction: "debit", categoryId: "investments", paymentMode, amountPaise };
+    return { direction: "debit", categoryId: "investments", paymentMode, amountPaise, accountId };
   }
   if (index % 10 === 2) {
-    return { direction: "debit", categoryId: "self-transfer", paymentMode, amountPaise };
+    return { direction: "debit", categoryId: "self-transfer", paymentMode, amountPaise, accountId };
   }
   const categoryId = index % 2 === 0 ? "groceries" : "dining";
-  return { direction: "debit", categoryId, paymentMode, amountPaise };
+  return { direction: "debit", categoryId, paymentMode, amountPaise, accountId };
 }
 
 /** The month's totals worked out by hand, not by the function under test. */
@@ -41,6 +46,7 @@ function expectedTotals() {
     txnCount: 0,
     byCategory: {} as Record<string, number>,
     byMode: {} as Record<string, number>,
+    byAccount: {} as Record<string, number>,
   };
   const bump = (map: Record<string, number>, key: string, amount: number) => {
     map[key] = (map[key] ?? 0) + amount;
@@ -48,6 +54,14 @@ function expectedTotals() {
 
   for (let index = 0; index < ROWS; index += 1) {
     const seed = seedAt(index);
+
+    // Every live row moves its account, transfers included.
+    bump(
+      totals.byAccount,
+      seed.accountId ?? "unassigned",
+      seed.direction === "credit" ? seed.amountPaise : -seed.amountPaise,
+    );
+
     // Own-account moves are ledger-only: never inflow, outflow, count or mode.
     if (seed.categoryId === "self-transfer") continue;
 
@@ -59,6 +73,10 @@ function expectedTotals() {
     bump(totals.byCategory, seed.categoryId, seed.amountPaise);
     bump(totals.byMode, seed.paymentMode, seed.amountPaise);
   }
+
+  totals.byAccount = Object.fromEntries(
+    Object.entries(totals.byAccount).filter(([, value]) => value !== 0),
+  );
   return totals;
 }
 
@@ -81,13 +99,13 @@ describe("recomputeMonth", () => {
             amountPaise: seed.amountPaise,
             direction: seed.direction,
             categoryId: seed.categoryId,
-            accountId: null,
             merchantRaw: null,
             merchantNorm: null,
             merchantTokens: [],
             paymentMode: seed.paymentMode,
             last4: null,
             referenceId: null,
+            accountId: seed.accountId,
             isInternalTransfer: seed.categoryId === "self-transfer",
             transferGroupId: null,
             isInvestment: seed.categoryId === "investments",
@@ -113,6 +131,18 @@ describe("recomputeMonth", () => {
       // The written document is the same aggregate, not a truncated one.
       const stored = await collections.statsMonths().doc(MONTH).get();
       expect(monthCounters(normalizeStats(stored.data()))).toEqual(expected);
+
+      // The invariant: byAccount is signed movement, so its total is
+      // credits − debits over every live row, summed independently here.
+      const byAccountTotal = Object.values(computed.byAccount).reduce((sum, value) => sum + value, 0);
+      const signedTotal = Object.values(expected.byAccount).reduce((sum, value) => sum + value, 0);
+      expect(byAccountTotal).toBe(signedTotal);
+      expect(byAccountTotal).toBe(
+        Array.from({ length: ROWS }, (_, index) => {
+          const seed = seedAt(index);
+          return seed.direction === "credit" ? seed.amountPaise : -seed.amountPaise;
+        }).reduce((sum, value) => sum + value, 0),
+      );
     },
     120_000,
   );

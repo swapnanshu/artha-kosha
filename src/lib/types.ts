@@ -93,6 +93,12 @@ export interface MonthStats {
   /** Keyed by categoryId; 'uncategorised' is a real key, never a null case. */
   byCategory: Record<string, Paise>;
   byMode: Record<string, Paise>;
+  /**
+   * Signed paise per account: credits − debits. Includes internal transfers
+   * (both sides, so one account goes positive and the other negative) and
+   * excludes deleted rows. A row with no account lands under 'unassigned'.
+   */
+  byAccount: Record<string, Paise>;
   txnCount: number;
   /** null means the counters are known to be stale; run Recalculate. */
   recomputedAt: Timestamp | null;

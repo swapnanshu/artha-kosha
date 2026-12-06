@@ -73,6 +73,7 @@ export function monthCounters(stats: MonthStats) {
     txnCount: stats.txnCount,
     byCategory: withoutZeros(stats.byCategory),
     byMode: withoutZeros(stats.byMode),
+    byAccount: withoutZeros(stats.byAccount),
   };
 }
 

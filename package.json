@@ -23,6 +23,7 @@
     "seed:remote": "bun scripts/seed-emulator.ts --remote",
     "backup": "bun --conditions=react-server scripts/backup-now.ts",
     "restore": "bun --conditions=react-server scripts/restore-backup.ts",
+    "backfill:account-stats": "bun --conditions=react-server scripts/backfill-month-account-stats.ts",
     "owner-claim": "bun scripts/set-owner-claim.ts"
   },
   "dependencies": {

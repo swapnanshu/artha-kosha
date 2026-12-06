@@ -71,6 +71,16 @@ function incrementFields(delta: StatsDelta, sign: 1 | -1): Record<string, unknow
     fields.byMode = byMode;
   }
 
+  // Nested exactly like byCategory: a dotted key would become one literal
+  // field named "hdfc-savings", not an entry in the map.
+  if (plain.byAccount) {
+    const byAccount: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(plain.byAccount)) {
+      byAccount[key] = FieldValue.increment(value);
+    }
+    fields.byAccount = byAccount;
+  }
+
   return fields;
 }
 
@@ -103,6 +113,7 @@ export function normalizeStats(data: Partial<MonthStats> | undefined): MonthStat
     outflowInvestmentPaise: data?.outflowInvestmentPaise ?? 0,
     byCategory: data?.byCategory ?? {},
     byMode: data?.byMode ?? {},
+    byAccount: data?.byAccount ?? {},
     txnCount: data?.txnCount ?? 0,
     recomputedAt: data?.recomputedAt ?? null,
   };
