@@ -25,6 +25,7 @@ mock.module("next/navigation", () => ({
 }));
 
 const accountActions = await import("@/app/actions/account");
+const balanceActions = await import("@/app/actions/balance");
 
 function form(entries: Record<string, string>): FormData {
   const data = new FormData();
@@ -49,6 +50,10 @@ async function onlyAccountId(): Promise<string> {
   const snapshot = await collections.accounts().get();
   expect(snapshot.size).toBe(1);
   return snapshot.docs[0]!.id;
+}
+
+function monthStartInput(): string {
+  return `${yearMonthInIst(new Date())}-01`;
 }
 
 beforeEach(async () => {
@@ -166,5 +171,120 @@ describe("manual anchors", () => {
     expect(balance?.needsAnchor).toBe(true);
     expect(balance?.balancePaise).toBeNull();
     expect(await collections.balanceAnchors().get().then((snapshot) => snapshot.size)).toBe(0);
+  });
+});
+
+describe("reconcile", () => {
+  async function anchoredBank(): Promise<string> {
+    await accountActions.saveAccountAction(idleForm, form(bankFields()));
+    const id = await onlyAccountId();
+    await accountActions.saveAccountAction(
+      idleForm,
+      form(bankFields({ id, openingBalance: "10000", openingBalanceAt: monthStartInput() })),
+    );
+    return id;
+  }
+
+  function reconcile(entries: Record<string, string>) {
+    return balanceActions.reconcileBalanceAction(idleForm, form(entries));
+  }
+
+  test("an observed balance becomes an anchor that undoes the month's movement", async () => {
+    const id = await anchoredBank();
+
+    await createTxn(
+      {
+        amountPaise: 200_000,
+        direction: "debit",
+        categoryId: "groceries",
+        accountId: id,
+        occurredAt: new Date(),
+        paymentMode: "upi",
+        merchantRaw: "BigBasket",
+        last4: null,
+        referenceId: null,
+        notes: null,
+      },
+      "owner@example.com",
+      false,
+    );
+    expect((await loadBalances()).get(id)?.balancePaise).toBe(800_000);
+
+    const result = await reconcile({ accountId: id, observed: "9000", note: "Bank app" });
+    expect(result.status).toBe("ok");
+
+    const anchors = await collections.balanceAnchors().get();
+    expect(anchors.size).toBe(2);
+    const latest = anchors.docs
+      .map((doc) => doc.data())
+      .sort((a, b) => {
+        const byAt = b.at.toMillis() - a.at.toMillis();
+        if (byAt !== 0) return byAt;
+        return (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0);
+      })[0]!;
+    // 9,000 observed + 2,000 of recorded debit = an 11,000 month-start anchor.
+    expect(latest.balancePaise).toBe(1_100_000);
+    expect(latest.note).toBe("Bank app");
+
+    const balance = (await loadBalances()).get(id);
+    expect(balance?.balancePaise).toBe(900_000);
+    expect(balance?.needsAnchor).toBe(false);
+
+    const account = await collections.accounts().doc(id).get();
+    expect(account.data()?.openingBalancePaise).toBe(1_100_000);
+
+    const audits = await collections.audit().where("action", "==", "balance.reconcile").get();
+    expect(audits.size).toBe(1);
+    const audit = audits.docs[0]!.data();
+    expect(audit.actor).toBe("owner@example.com");
+    expect(audit.after?.observedPaise).toBe(900_000);
+    expect(audit.after?.adjustedForPaise).toBe(-200_000);
+    // 8,000 in the ledger against 9,000 at the bank: the gap is recorded.
+    expect(audit.after?.gapPaise).toBe(-100_000);
+  });
+
+  test("reconciling twice to the same amount leaves the same balance", async () => {
+    const id = await anchoredBank();
+
+    await reconcile({ accountId: id, observed: "9000" });
+    const first = (await loadBalances()).get(id)?.balancePaise;
+    await reconcile({ accountId: id, observed: "9000" });
+    const second = (await loadBalances()).get(id)?.balancePaise;
+
+    expect(first).toBe(900_000);
+    expect(second).toBe(900_000);
+  });
+
+  test("a card's outstanding is negated, and the balance reads as owed", async () => {
+    await accountActions.saveAccountAction(
+      idleForm,
+      form({
+        name: "ICICI Card",
+        kind: "credit_card",
+        institution: "ICICI Bank",
+        last4: "8812",
+        creditLimit: "100000",
+        statementDay: "12",
+        paymentDays: "20",
+      }),
+    );
+    const id = await onlyAccountId();
+
+    const result = await reconcile({ accountId: id, observed: "12400" });
+    expect(result.status).toBe("ok");
+
+    const latest = (await collections.balanceAnchors().get()).docs[0]!.data();
+    expect(latest.balancePaise).toBe(-1_240_000);
+    expect((await loadBalances()).get(id)?.balancePaise).toBe(-1_240_000);
+    expect((await collections.accounts().doc(id).get()).data()?.openingBalancePaise).toBe(-1_240_000);
+  });
+
+  test("an amount that is not a positive number is refused without a write", async () => {
+    const id = await anchoredBank();
+    const anchorsBefore = (await collections.balanceAnchors().get()).size;
+
+    const result = await reconcile({ accountId: id, observed: "not money" });
+    expect(result.status).toBe("error");
+    expect((await collections.balanceAnchors().get()).size).toBe(anchorsBefore);
   });
 });

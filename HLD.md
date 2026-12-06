@@ -623,6 +623,8 @@ Ordered by the value/effort ratio I would defend, with the evidence for each ite
 **Dependencies:** needs a decision on where the anchor comes from (manual entry vs statement), and probably a "reconciliation" flow; interacts with transfer pairing (§9.6) because an unpaired transfer double-counts.
 **Risk:** high — this is the first feature that requires the ledger to be *complete* rather than *useful*; pairing misses become visible errors.
 
+**Implemented (V2 M3).** `balanceAnchors` holds one signed balance per stated month, mirrored to `accounts.openingBalance*`; `stats_months.byAccount` carries each account's signed movement, so a balance is anchor + movements and costs a handful of point reads. An anchor is always written at the start of an IST month; reconciling mid-month records the observed balance minus that month's already-recorded movement, and the difference against the previous derivation is stored in the `balance.reconcile` audit row rather than refused. Credit cards store the negative of the amount owed, so no view branches on account kind. Net worth (§E) is still to come in M3-T4.
+
 ### F. Budgets and savings targets
 **Missing:** nothing exists — no collection, no UI, no concept.
 **What "done" looks like:** per-category and/or total monthly budget with progress vs `stats_months.byCategory`, carry-forward policy, and a savings target against net surplus. Must decide whether budgets are in paise per month, whether they apply to living outflow only (investments excluded), and what happens to split lines.

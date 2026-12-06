@@ -22,6 +22,19 @@ export interface AccountBalance {
 }
 
 /**
+ * Re-stating a balance in the same month writes a second anchor at the same
+ * instant, so `at` alone cannot say which is current. The later one is the one
+ * the owner just recorded; a tie there would silently resurrect the older
+ * number.
+ */
+function isNewer(candidate: BalanceAnchor, current: BalanceAnchor | undefined): boolean {
+  if (!current) return true;
+  const byAt = candidate.at.toMillis() - current.at.toMillis();
+  if (byAt !== 0) return byAt > 0;
+  return (candidate.createdAt?.toMillis() ?? 0) >= (current.createdAt?.toMillis() ?? 0);
+}
+
+/**
  * Indexes this path relies on, all of them automatic:
  *   - `accounts` is a collection read (no orderBy),
  *   - `balanceAnchors` uses the single-field `at` index (desc),
@@ -42,7 +55,7 @@ export async function loadBalances(): Promise<Map<string, AccountBalance>> {
   const newest = new Map<string, BalanceAnchor>();
   for (const doc of anchorsSnap.docs) {
     const anchor = doc.data();
-    if (!newest.has(anchor.accountId)) newest.set(anchor.accountId, anchor);
+    if (isNewer(anchor, newest.get(anchor.accountId))) newest.set(anchor.accountId, anchor);
   }
 
   const now = new Date();

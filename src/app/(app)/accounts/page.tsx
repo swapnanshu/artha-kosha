@@ -3,6 +3,7 @@ import Link from "next/link";
 import { listAccountsWithSpend, listUnassignedCardPayments } from "@/lib/queries/accounts";
 import { loadBalances } from "@/lib/queries/balances";
 import { BalanceAnchorForm } from "@/components/balance-anchor-form";
+import { ReconcileForm } from "@/components/reconcile-form";
 import { AccountForm } from "@/components/account-form";
 import { UtilisationBar } from "@/components/utilisation-bar";
 import { dueText } from "@/lib/card-metrics";
@@ -11,7 +12,7 @@ import { assignCardPaymentAction, clearCardPaymentAction } from "@/app/actions/c
 import { Button } from "@/components/ui/button";
 import { formatPaise, paiseToInput } from "@/lib/money";
 import { accountKindLabel } from "@/lib/labels";
-import { formatDateInIst, istDayParts, yearMonthInIst } from "@/lib/dates";
+import { formatDateInIst, istDate, istDayParts, yearMonthInIst } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Accounts" };
 export const dynamic = "force-dynamic";
@@ -29,9 +30,12 @@ export default async function AccountsPage({
 
   const accounts = await listAccountsWithSpend();
   const balances = await loadBalances();
-  const todayParts = istDayParts(new Date());
+  const now = new Date();
+  const currentMonth = yearMonthInIst(now);
+  const todayParts = istDayParts(now);
   // An anchor is stated for a month, and stored at its start.
   const anchorDefaultDate = `${todayParts.year}-${String(todayParts.month).padStart(2, "0")}-01`;
+  const anchorInstant = istDate(todayParts.year, todayParts.month, 1);
   const editing = editingId ? accounts.find((account) => account.id === editingId) : undefined;
   const cards = accounts.filter((account) => account.kind === "credit_card" && account.isActive);
   const queue = await listUnassignedCardPayments(accounts);
@@ -96,19 +100,31 @@ export default async function AccountsPage({
                   );
                 }
                 const amount = balance.balancePaise ?? 0;
+                // A reconcile anchors the start of this month and every recorded
+                // movement since is applied, so a current-month anchor is today's.
+                const asOf =
+                  yearMonthInIst(balance.anchorAt ?? now) === currentMonth
+                    ? "as of today"
+                    : `as of ${balance.anchorAt ? formatDateInIst(balance.anchorAt) : "—"}`;
                 return (
                   <p className="mt-2 text-sm">
                     {amount < 0
                       ? `${formatPaise(Math.abs(amount))} owed`
                       : `Balance ${formatPaise(amount)}`}
                     <span className="text-xs text-muted-foreground">
-                      {" · as of "}
-                      {balance.anchorAt ? formatDateInIst(balance.anchorAt) : "—"}
+                      {" · "}
+                      {asOf}
                       {balance.isStale ? " · stale" : ""}
                     </span>
                   </p>
                 );
               })()}
+
+              <ReconcileForm
+                accountId={account.id}
+                isCard={account.kind === "credit_card"}
+                anchorDate={formatDateInIst(anchorInstant)}
+              />
 
               <p className="mt-3 text-lg font-semibold">Spent {formatPaise(account.cycleSpendPaise)}</p>
               <p className="text-xs text-muted-foreground">{account.cycle}</p>
