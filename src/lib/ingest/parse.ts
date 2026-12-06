@@ -266,7 +266,7 @@ const JUNK_MERCHANT =
 const PROSE_START =
   /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary)\b/i;
 
-const MERCHANT_STOP = new Set([
+export const MERCHANT_STOP = new Set([
   "rs",
   "inr",
   "upi",

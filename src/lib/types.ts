@@ -177,6 +177,11 @@ export interface Category {
   color: string;
   sortOrder: number;
   isSystem: boolean;
+  /**
+   * Archived categories disappear from pickers but still resolve their name on
+   * old rows and still count in the monthly totals. Absent means active.
+   */
+  isArchived?: boolean;
 }
 
 export interface MerchantRule {

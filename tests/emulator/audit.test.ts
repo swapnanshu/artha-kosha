@@ -19,9 +19,17 @@ mock.module("next/cache", () => ({
   revalidatePath: () => undefined,
   revalidateTag: () => undefined,
 }));
+// The settings actions import `redirect`; there is no request scope here, so the
+// real navigation module (and its React client context) must never load.
+mock.module("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`NEXT_REDIRECT:${url}`);
+  },
+}));
 
 const accountActions = await import("@/app/actions/account");
 const sourceActions = await import("@/app/actions/sources");
+const settingsActions = await import("@/app/actions/settings");
 
 function form(entries: Record<string, string>): FormData {
   const data = new FormData();
@@ -111,7 +119,7 @@ describe("account and alert mutations leave exactly one audit row each", () => {
         createdAt: Timestamp.now(),
         lastUsedAt: Timestamp.now(),
       });
-    await sourceActions.restoreSenderAction(form({ id: "alerts@examplebank.com" }));
+    await settingsActions.restoreSenderAction(form({ id: "alerts@examplebank.com" }));
 
     const rows = await auditRows();
     const actions = rows.map((row) => row.action).sort();

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getOwnerSession } from "@/lib/auth/verify-owner";
 import { signOutAction } from "@/app/actions/auth";
+import { NavLink } from "@/components/nav-link";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,7 @@ const nav = [
   { href: "/ledger", label: "Ledger" },
   { href: "/accounts", label: "Accounts" },
   { href: "/sources", label: "Sources" },
+  { href: "/settings", label: "Settings" },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -25,13 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
         <nav className="flex items-center gap-1 text-sm">
           {nav.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              {item.label}
-            </Link>
+            <NavLink key={item.href} href={item.href} label={item.label} />
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-3 text-sm">

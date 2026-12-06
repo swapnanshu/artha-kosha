@@ -5,18 +5,16 @@ import { Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
 import { serverEnv } from "@/lib/env";
 import {
-  createBackupAction,
   dismissAlertAction,
   disconnectSourceAction,
   ignoreSenderAction,
-  restoreSenderAction,
 } from "@/app/actions/sources";
 import { SyncNowButton } from "@/components/sync-button";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, formatDateTimeInIst } from "@/lib/dates";
-import { describeBackupAge, formatBytes } from "@/lib/backup/format";
+import { describeBackupAge } from "@/lib/backup/format";
 import { formatPaise } from "@/lib/money";
-import type { Backup, IgnoredSender, RawAlert, Source } from "@/lib/types";
+import type { Backup, RawAlert, Source } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Sources" };
 export const dynamic = "force-dynamic";
@@ -138,11 +136,10 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const afterParam = Number(first(params.after));
   const cursorMs = Number.isFinite(afterParam) && afterParam > 0 ? afterParam : null;
 
-  const [sourcesSnap, review, total, ignoredSnap, runsSnap, backupsSnap, headerList] = await Promise.all([
+  const [sourcesSnap, review, total, runsSnap, backupsSnap, headerList] = await Promise.all([
     collections.sources().get(),
     loadReview(sourceFilter, cursorMs),
     countPending(sourceFilter),
-    collections.ignoredSenders().orderBy("lastUsedAt", "desc").limit(12).get(),
     collections.ingestRuns().orderBy("startedAt", "desc").limit(6).get(),
     collections.backups().orderBy("createdAt", "desc").limit(6).get(),
     headers(),
@@ -164,9 +161,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const sourceLabel = (id: string): string => sources.get(id)?.label ?? SLOTS.find((slot) => slot.id === id)?.label ?? (id === SMS_SOURCE.id ? SMS_SOURCE.label : id);
 
   const runs = runsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  const ignored = ignoredSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as IgnoredSender) }));
   const backups = backupsSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Backup) }));
-  const latestBackup = backups[0] ?? null;
   const lastComplete = backups.find((backup) => backup.status === "complete") ?? null;
   const backupAgeHours = lastComplete
     ? (Date.now() - lastComplete.createdAt.toMillis()) / 3_600_000
@@ -388,60 +383,18 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
       <section className="space-y-2 rounded-[var(--radius)] border bg-card p-4">
         <h2 className="text-sm font-medium">Backups</h2>
         {backupIsStale ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/40 px-3 py-2 text-sm text-danger"
-          >
-            <span>
-              {lastComplete
-                ? `Last good backup was ${describeBackupAge(backupAgeHours ?? 0)}.`
-                : "No backup yet."}
-            </span>
-            <form action={createBackupAction}>
-              <Button type="submit" variant="outline" size="sm">
-                Run backup now
-              </Button>
-            </form>
-          </div>
-        ) : null}
-        {latestBackup ? (
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-sm">
-                Last snapshot {formatDateTimeInIst(latestBackup.createdAt.toDate())} ·{" "}
-                <span
-                  className={
-                    latestBackup.status === "complete"
-                      ? "text-primary"
-                      : latestBackup.status === "running"
-                        ? "text-muted-foreground"
-                        : "text-danger"
-                  }
-                >
-                  {latestBackup.status}
-                </span>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {latestBackup.docCount} documents · {formatBytes(latestBackup.bytes)} ·{" "}
-                {latestBackup.chunkCount} chunk(s)
-                {latestBackup.error ? ` · ${latestBackup.error}` : ""}
-              </p>
-            </div>
-            {latestBackup.status !== "running" ? (
-              <Button asChild variant="outline" size="sm">
-                <a href={`/api/backups/${latestBackup.id}/download`}>Download</a>
-              </Button>
-            ) : null}
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            No backup yet. The nightly cron writes one at 08:00 IST.
+          <p role="alert" className="text-sm text-danger">
+            {lastComplete
+              ? `Last good backup was ${describeBackupAge(backupAgeHours ?? 0)}.`
+              : "No backup yet."}
           </p>
-        )}
+        ) : null}
         <p className="text-xs text-muted-foreground">
-          One snapshot a day at 08:00 IST (<code>vercel.json</code>). Seven dailies, four Sundays
-          and six first-of-months survive; older snapshots and their chunks are deleted. The
-          download is the off-site copy — keep one in Google Drive.
+          Snapshots, retention and the download live in{" "}
+          <Link href="/settings?tab=data" className="underline">
+            Settings → Data
+          </Link>
+          .
         </p>
       </section>
 
@@ -460,32 +413,13 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
         </p>
       </section>
 
-      {ignored.length > 0 ? (
-        <details className="rounded-[var(--radius)] border bg-card p-4">
-          <summary className="cursor-pointer text-sm font-medium">
-            Ignored senders ({ignored.length})
-          </summary>
-          <ul className="mt-3 divide-y text-sm">
-            {ignored.map((entry) => (
-              <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs text-muted-foreground">{entry.label ?? entry.sender}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">{entry.sender}</p>
-                </div>
-                <form action={restoreSenderAction}>
-                  <input type="hidden" name="id" value={entry.id} />
-                  <Button type="submit" variant="ghost" size="sm">
-                    Stop ignoring
-                  </Button>
-                </form>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Messages already dismissed stay dismissed; new mail from these senders never enters the queue.
-          </p>
-        </details>
-      ) : null}
+      <p className="text-xs text-muted-foreground">
+        Ignored senders and undo live in{" "}
+        <Link href="/settings?tab=senders" className="underline">
+          Settings → Senders
+        </Link>
+        .
+      </p>
 
       <section className="space-y-2">
         <h2 className="text-sm font-medium">Recent runs</h2>

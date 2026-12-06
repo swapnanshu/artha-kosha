@@ -89,11 +89,15 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
     getMonthStats(month),
   ]);
 
-  const categories = categoriesSnap.docs.map((doc) => ({
+  const allCategories = categoriesSnap.docs.map((doc) => ({
     id: doc.id,
     name: doc.data().name,
     kind: doc.data().kind,
+    isArchived: doc.data().isArchived === true,
   }));
+  // Archived categories leave the pickers but still name the rows that used
+  // them, so the display map is built from every category.
+  const categories = allCategories.filter((category) => !category.isArchived);
   const accounts = accountsSnap.docs
     .map((doc) => ({
       id: doc.id,
@@ -132,7 +136,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
     };
   })();
 
-  const categoryName = new Map(categories.map((category) => [category.id, category.name]));
+  const categoryName = new Map(allCategories.map((category) => [category.id, category.name]));
   const accountName = new Map(accounts.map((account) => [account.id, account.name]));
 
   // Landing back from an edit: the saved row is named here and highlighted in

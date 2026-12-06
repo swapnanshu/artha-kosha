@@ -58,6 +58,38 @@ export function amountFits(rule: RecurringRule, amountPaise: number): boolean {
  * the debit day inside the day window; the closest amount wins when two rules
  * could both explain the debit.
  */
+/** The fields a stored txn must expose to be previewed against a draft mandate. */
+export interface PreviewRow {
+  id: string;
+  amountPaise: number;
+  direction: Direction;
+  paymentMode: PaymentMode;
+  merchantRaw: string | null;
+  occurredAt: Date;
+  accountId: string | null;
+}
+
+/**
+ * Rows a draft mandate would have explained. Read-only and deliberately
+ * approximate: a stored txn does not keep the alert's From header, so the
+ * sender pattern is tested against the merchant text instead.
+ */
+export function previewMatches(
+  rule: RecurringRule,
+  rows: PreviewRow[],
+  limit = 10,
+): PreviewRow[] {
+  const matched: PreviewRow[] = [];
+  for (const row of rows) {
+    if (rule.accountId && row.accountId !== rule.accountId) continue;
+    const explanation = matchRecurringDebit(row, row.merchantRaw, row.occurredAt, [rule]);
+    if (!explanation) continue;
+    matched.push(row);
+    if (matched.length >= limit) break;
+  }
+  return matched;
+}
+
 export function matchRecurringDebit(
   candidate: RecurringCandidate,
   from: string | null,

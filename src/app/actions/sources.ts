@@ -6,8 +6,6 @@ import { requireOwner } from "@/lib/auth/verify-owner";
 import { adminDb } from "@/lib/firebase/admin";
 import { auditWrite } from "@/lib/firestore/audit";
 import { collections } from "@/lib/firestore/collections";
-import { createBackup } from "@/lib/backup/writer";
-import { pruneBackups } from "@/lib/backup/prune";
 import { disconnectGmail, syncAllSources } from "@/lib/ingest/gmail";
 import { senderKey } from "@/lib/ingest/recurring";
 import type { FormState } from "@/lib/form-state";
@@ -46,21 +44,6 @@ export async function syncNowAction(previous: FormState): Promise<FormState> {
       message: error instanceof Error ? error.message : "Sync failed.",
     };
   }
-}
-
-/**
- * The same snapshot the 08:00 cron writes, on demand. Used by the stale-backup
- * warning: the owner can fix a missed night in one click.
- */
-export async function createBackupAction(): Promise<void> {
-  await requireOwner();
-  try {
-    await createBackup({ kind: "manual" });
-    await pruneBackups();
-  } catch (error) {
-    console.error("[backup] manual run failed", error);
-  }
-  revalidatePath("/sources");
 }
 
 export async function disconnectSourceAction(formData: FormData): Promise<void> {
@@ -170,21 +153,3 @@ export async function ignoreSenderAction(formData: FormData): Promise<void> {
   revalidatePath("/ledger");
 }
 
-/** Undo an ignore rule. Messages already dismissed stay dismissed. */
-export async function restoreSenderAction(formData: FormData): Promise<void> {
-  const session = await requireOwner();
-  const id = formData.get("id");
-  if (typeof id !== "string" || id.length === 0) return;
-
-  const batch = adminDb().batch();
-  batch.delete(collections.ignoredSenders().doc(id));
-  auditWrite(batch, {
-    actor: session.email,
-    action: "alert.sender_restore",
-    before: null,
-    after: { sender: id },
-  });
-  await batch.commit();
-
-  revalidatePath("/sources");
-}
