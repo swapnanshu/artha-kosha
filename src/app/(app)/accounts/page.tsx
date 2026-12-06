@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listAccountsWithSpend, listUnassignedCardPayments } from "@/lib/queries/accounts";
+import { loadBalances } from "@/lib/queries/balances";
+import { BalanceAnchorForm } from "@/components/balance-anchor-form";
 import { AccountForm } from "@/components/account-form";
 import { UtilisationBar } from "@/components/utilisation-bar";
 import { dueText } from "@/lib/card-metrics";
@@ -9,7 +11,7 @@ import { assignCardPaymentAction, clearCardPaymentAction } from "@/app/actions/c
 import { Button } from "@/components/ui/button";
 import { formatPaise, paiseToInput } from "@/lib/money";
 import { accountKindLabel } from "@/lib/labels";
-import { formatDateInIst, yearMonthInIst } from "@/lib/dates";
+import { formatDateInIst, istDayParts, yearMonthInIst } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Accounts" };
 export const dynamic = "force-dynamic";
@@ -26,6 +28,10 @@ export default async function AccountsPage({
   const editingId = typeof params.edit === "string" ? params.edit : null;
 
   const accounts = await listAccountsWithSpend();
+  const balances = await loadBalances();
+  const todayParts = istDayParts(new Date());
+  // An anchor is stated for a month, and stored at its start.
+  const anchorDefaultDate = `${todayParts.year}-${String(todayParts.month).padStart(2, "0")}-01`;
   const editing = editingId ? accounts.find((account) => account.id === editingId) : undefined;
   const cards = accounts.filter((account) => account.kind === "credit_card" && account.isActive);
   const queue = await listUnassignedCardPayments(accounts);
@@ -64,6 +70,45 @@ export default async function AccountsPage({
                   {account.isActive ? "active" : "inactive"}
                 </span>
               </div>
+
+              {(() => {
+                const balance = balances.get(account.id);
+                if (!balance || balance.needsAnchor) {
+                  return (
+                    <details className="mt-2 text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">No balance anchor — add one</summary>
+                      <BalanceAnchorForm
+                        account={{
+                          id: account.id,
+                          name: account.name,
+                          kind: account.kind,
+                          institution: account.institution ?? "",
+                          last4: account.last4 ?? "",
+                          creditLimit: account.creditLimitPaise
+                            ? paiseToInput(account.creditLimitPaise)
+                            : "",
+                          statementDay: account.statementDay ? String(account.statementDay) : "",
+                          paymentDays: account.paymentDays ? String(account.paymentDays) : "",
+                        }}
+                        defaultDate={anchorDefaultDate}
+                      />
+                    </details>
+                  );
+                }
+                const amount = balance.balancePaise ?? 0;
+                return (
+                  <p className="mt-2 text-sm">
+                    {amount < 0
+                      ? `${formatPaise(Math.abs(amount))} owed`
+                      : `Balance ${formatPaise(amount)}`}
+                    <span className="text-xs text-muted-foreground">
+                      {" · as of "}
+                      {balance.anchorAt ? formatDateInIst(balance.anchorAt) : "—"}
+                      {balance.isStale ? " · stale" : ""}
+                    </span>
+                  </p>
+                );
+              })()}
 
               <p className="mt-3 text-lg font-semibold">Spent {formatPaise(account.cycleSpendPaise)}</p>
               <p className="text-xs text-muted-foreground">{account.cycle}</p>

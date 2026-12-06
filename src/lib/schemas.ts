@@ -42,19 +42,27 @@ export const txnInputSchema = z.object({
 
 export type TxnInput = z.infer<typeof txnInputSchema>;
 
-export const accountInputSchema = z.object({
-  name: z.string().min(1).max(80),
-  kind: accountKindSchema,
-  institution: z.string().max(80).nullable().default(null),
-  last4: z
-    .string()
-    .regex(/^\d{4}$/)
-    .nullable()
-    .default(null),
-  creditLimitPaise: z.number().finite().nonnegative().nullable().default(null),
-  statementDay: z.number().int().min(1).max(31).nullable().default(null),
-  paymentDays: z.number().int().min(1).max(90).nullable().default(null),
-});
+export const accountInputSchema = z
+  .object({
+    name: z.string().min(1).max(80),
+    kind: accountKindSchema,
+    institution: z.string().max(80).nullable().default(null),
+    last4: z
+      .string()
+      .regex(/^\d{4}$/)
+      .nullable()
+      .default(null),
+    creditLimitPaise: z.number().finite().nonnegative().nullable().default(null),
+    statementDay: z.number().int().min(1).max(31).nullable().default(null),
+    paymentDays: z.number().int().min(1).max(90).nullable().default(null),
+    /** A stated balance creates a `balanceAnchors` row; null keeps the old one. */
+    openingBalancePaise: z.number().finite().nullable().default(null),
+    openingBalanceAt: z.coerce.date().nullable().default(null),
+  })
+  .refine((value) => value.openingBalancePaise === null || value.openingBalanceAt !== null, {
+    message: "Add the date the balance was stated.",
+    path: ["openingBalanceAt"],
+  });
 
 export type AccountInput = z.infer<typeof accountInputSchema>;
 

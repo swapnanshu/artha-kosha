@@ -5,6 +5,7 @@ import type {
   Account,
   AuditEntry,
   Backup,
+  BalanceAnchor,
   CardPayment,
   Category,
   DedupeKey,
@@ -37,4 +38,5 @@ export const collections = {
   recurringDebits: () => col<RecurringDebit>(adminDb(), "recurringDebits"),
   ignoredSenders: () => col<IgnoredSender>(adminDb(), "ignoredSenders"),
   backups: () => col<Backup>(adminDb(), "backups"),
+  balanceAnchors: () => col<BalanceAnchor>(adminDb(), "balanceAnchors"),
 } as const;

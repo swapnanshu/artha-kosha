@@ -6,10 +6,11 @@ import { requireOwner } from "@/lib/auth/verify-owner";
 import { adminDb } from "@/lib/firebase/admin";
 import { auditWrite } from "@/lib/firestore/audit";
 import { collections } from "@/lib/firestore/collections";
+import { istDate, istDayParts, parseIstDateTime } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { accountInputSchema } from "@/lib/schemas";
 import type { FormState } from "@/lib/form-state";
-import type { Account } from "@/lib/types";
+import type { Account, BalanceAnchor } from "@/lib/types";
 
 function field(formData: FormData, name: string): string {
   const value = formData.get(name);
@@ -37,6 +38,8 @@ function snapshotOfAccount(account: Partial<Account>): Record<string, unknown> {
     statementDay: account.statementDay ?? null,
     paymentDays: account.paymentDays ?? null,
     isActive: account.isActive ?? null,
+    openingBalancePaise: account.openingBalancePaise ?? null,
+    openingBalanceAt: account.openingBalanceAt ?? null,
   };
 }
 
@@ -46,6 +49,17 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
   const id = field(formData, "id");
   const limitRaw = field(formData, "creditLimit");
 
+  const openingRaw = field(formData, "openingBalance");
+  const openingPaise = openingRaw === "" ? null : parseRupeesToPaise(openingRaw);
+  if (openingRaw !== "" && openingPaise === null) {
+    return { status: "error", message: "Enter a positive opening balance, for example 25000.00." };
+  }
+  const openingAtRaw = field(formData, "openingBalanceAt");
+  const openingAt = openingAtRaw === "" ? null : parseIstDateTime(openingAtRaw);
+  if (openingAtRaw !== "" && !openingAt) {
+    return { status: "error", message: "That opening balance date could not be read." };
+  }
+
   const parsed = accountInputSchema.safeParse({
     name: field(formData, "name"),
     kind: field(formData, "kind") || "bank",
@@ -54,6 +68,8 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
     creditLimitPaise: limitRaw === "" ? null : parseRupeesToPaise(limitRaw),
     statementDay: optionalInt(field(formData, "statementDay")),
     paymentDays: optionalInt(field(formData, "paymentDays")),
+    openingBalancePaise: openingPaise,
+    openingBalanceAt: openingAt,
   });
 
   if (!parsed.success) {
@@ -61,6 +77,17 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
   }
 
   const values = parsed.data;
+
+  // A card's stated balance is what is owed, stored negative so one sign
+  // convention holds everywhere: credits add, debits subtract.
+  const signedOpening =
+    values.openingBalancePaise === null
+      ? null
+      : values.kind === "credit_card"
+        ? -Math.abs(values.openingBalancePaise)
+        : values.openingBalancePaise;
+  const keepsExistingAnchor = signedOpening === null;
+
   try {
     const ref = id ? collections.accounts().doc(id) : collections.accounts().doc();
     const snapshot = id ? await ref.get() : null;
@@ -68,17 +95,43 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
       return { status: "error", message: "That account no longer exists." };
     }
     const before = snapshot?.exists ? (snapshot.data() as Account) : null;
+
+    // An anchor sits at the start of the IST month it is stated for: the month's
+    // own movements happened after it, so the balance library applies them.
+    const parts = values.openingBalanceAt ? istDayParts(values.openingBalanceAt) : null;
+    const anchorInstant =
+      !keepsExistingAnchor && parts
+        ? Timestamp.fromDate(istDate(parts.year, parts.month, 1))
+        : null;
+
     const after: Account = {
       ...(before ?? {}),
       ...values,
+      openingBalancePaise: keepsExistingAnchor
+        ? (before?.openingBalancePaise ?? null)
+        : signedOpening,
+      openingBalanceAt: keepsExistingAnchor
+        ? (before?.openingBalanceAt ?? null)
+        : anchorInstant,
       isActive: before?.isActive ?? true,
       createdAt: before?.createdAt ?? (FieldValue.serverTimestamp() as unknown as Timestamp),
       updatedAt: FieldValue.serverTimestamp() as unknown as Timestamp,
     };
 
-    // The account and its audit row land together, or not at all.
+    // The account, its new anchor and the audit row land together, or not at all.
     const batch = adminDb().batch();
     batch.set(ref, after);
+    if (anchorInstant && signedOpening !== null) {
+      const anchor: BalanceAnchor = {
+        accountId: ref.id,
+        balancePaise: signedOpening,
+        at: anchorInstant,
+        source: "manual",
+        note: null,
+        createdAt: FieldValue.serverTimestamp() as unknown as Timestamp,
+      };
+      batch.set(collections.balanceAnchors().doc(), anchor);
+    }
     auditWrite(batch, {
       actor: session.email,
       action: id ? "account.update" : "account.create",

@@ -170,8 +170,30 @@ export interface Account {
    */
   paymentDays: number | null;
   isActive: boolean;
+  /**
+   * The newest stated balance, mirrored from `balanceAnchors` so a page can read
+   * it without a second query. Null means the account has never been reconciled.
+   */
+  openingBalancePaise: Paise | null;
+  openingBalanceAt: Timestamp | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+/**
+ * "The balance was X at this instant." Anchors are a log, never edited: a new
+ * statement or a reconcile adds one and the newest per account wins. The
+ * instant is the start of an IST month, and the anchor month's own movements
+ * count towards the derived balance because they all happened after it.
+ */
+export interface BalanceAnchor {
+  accountId: string;
+  balancePaise: Paise;
+  /** Start of the IST month the anchor is effective from. */
+  at: Timestamp;
+  source: "statement" | "manual";
+  note: string | null;
+  createdAt: Timestamp;
 }
 
 export type CategoryKind = "expense" | "income" | "transfer" | "investment" | "uncategorised";
