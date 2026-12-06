@@ -341,3 +341,94 @@ automatic single-field index, a per-channel list uses the existing
 `sourceId + receivedAt` index, and the pending filter is applied while walking
 the page (about three alerts are read per row shown). The true totals come from
 Firestore count aggregations, not the page length.
+
+## 9. Backups
+
+A snapshot lives in the same Firestore project, in the `backups` collection:
+one metadata document plus a few `backups/{id}/chunks/{n}` documents, each
+holding up to 800 KB of NDJSON (one document per line). No bucket, no service
+account, no extra cost — Firestore's own storage quota covers it.
+
+### Schedule
+
+`vercel.json` adds `{ "path": "/api/cron/backup", "schedule": "30 2 * * *" }`
+(08:00 IST, after the 07:30 sync). It checks `CRON_SECRET` like every other cron
+route and writes an `ingestRuns` receipt of kind `backup`, so a failed night is
+visible in **Recent runs** on `/sources`.
+
+To take one right now: **Run backup now** on `/sources` (the button appears
+with the stale-backup warning), or from the laptop:
+
+```bash
+bun run backup                # manual snapshot, then prune
+bun run backup --weekly       # tag this one weekly
+bun run backup --no-prune     # keep everything as it is
+```
+
+### Retention
+
+Seven dailies, the newest snapshot of each of the last four Sundays, and the
+newest of each of the last six first-of-months. Older snapshots are deleted,
+chunks first. The newest snapshot is never deleted, even if it alone is over
+the 400 MB cap. A `running` snapshot older than 24 hours (an interrupted run)
+is removed with its chunks.
+
+### Download
+
+`/sources` → **Backups** → **Download**, or `/api/backups/<id>/download` while
+signed in. The file is NDJSON: `wc -l artha-kosha-<id>.ndjson` counts the
+documents. Over 50 MB the route returns 413 — restore in place instead.
+
+**Keep one download in Google Drive.** The snapshot includes `sources` (the
+sealed Gmail refresh tokens in encrypted form) and every transaction, so treat
+the file as private. That Drive copy is the only backup that survives losing the
+Firebase project itself.
+
+### Restore
+
+```bash
+bun run restore --id <id>                                   # dry run: what the file holds
+bun run restore --id <id> --apply --yes --replace \
+    --collections txn,stats_months                          # write it
+```
+
+Rules:
+
+- Without `--apply` nothing is written; `--apply` alone refuses without `--yes`.
+- A collection that already holds documents refuses to be overwritten unless
+  `--replace` is passed. Nothing is ever deleted: documents the snapshot does
+  not contain stay where they are.
+- After restoring `txn`, rebuild the month counters (`recomputeMonth` for each
+  restored `yearMonth`) or the dashboard keeps the old totals.
+- `--emulator` points both commands at the local emulator for a rehearsal.
+
+### The drill (2026-12-06)
+
+The restore path is exercised by `tests/emulator/backup.test.ts`: seed two
+transactions, `recomputeMonth("2026-11")`, take a snapshot, wipe `txn` and
+`stats_months`, restore, then compare. The restored `stats_months` document and
+a fresh `recomputeMonth` both equal the snapshot — **passed**. Run it with
+`bun run test:emulator` while the emulator is up.
+
+### What the app says when something is wrong
+
+| Message | Meaning | What to do |
+| --- | --- | --- |
+| `No backup yet.` | No snapshot has ever completed | **Run backup now**; check `CRON_SECRET` and that the cron is registered |
+| `Last good backup was N days ago.` | The newest complete snapshot is over 36 hours old | **Run backup now**; then look at **Recent runs** for the failed nights |
+| `status: partial` on the snapshot | The run stopped mid-way; `error` says where | The partial is restorable; the next night should be complete — investigate if it repeats |
+| `/api/health` → `backup.ageHours` > 36 or `lastCompleteAt: null` | Same, for a monitor | Same as above |
+| `N of the last 3 runs reported a failure.` | Sync or backup returned an error | Read **Recent runs**; Gmail `invalid_grant` means reconnect the inbox |
+| `That backup is still running…` on download | The snapshot is being written | Wait for the run to finish |
+| `…already holds N document(s); pass --replace` | Restore into a non-empty collection | Add `--replace` only when you mean to overwrite |
+
+### Disaster recovery
+
+| Situation | What to do |
+| --- | --- |
+| **Lost laptop** | Sign in at `https://arthakosha.vercel.app`; nothing to restore |
+| **Bad bulk edit** (a whole month recategorised by mistake) | Download or identify the previous nightly snapshot, then `bun run restore --id <id> --apply --yes --replace --collections txn,stats_months`, then `recomputeMonth` for the affected months |
+| **A collection lost or emptied** | Restore only that collection: `--collections txn` (omit `--replace` if it is empty) |
+| **Rotated `TOKEN_ENC_KEY`** | Nothing to restore: the sealed Gmail tokens can no longer be read. Reconnect both inboxes; the ledger is untouched |
+| **Firestore project deleted** | **Not recoverable from the app.** The `backups` collection lived in that project. Only the Drive download can be turned back into data (`bun run restore` needs the project, so re-create it, deploy, then import the NDJSON) |
+| **Accidental delete of one transaction** | Not a backup case: deletion is soft, so set `deletedAt` back to `null` on that `txn` document (the `audit` row records what it was) |

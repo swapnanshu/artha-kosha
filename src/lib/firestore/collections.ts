@@ -4,6 +4,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import type {
   Account,
   AuditEntry,
+  Backup,
   CardPayment,
   Category,
   DedupeKey,
@@ -35,4 +36,5 @@ export const collections = {
   cardPayments: () => col<CardPayment>(adminDb(), "cardPayments"),
   recurringDebits: () => col<RecurringDebit>(adminDb(), "recurringDebits"),
   ignoredSenders: () => col<IgnoredSender>(adminDb(), "ignoredSenders"),
+  backups: () => col<Backup>(adminDb(), "backups"),
 } as const;

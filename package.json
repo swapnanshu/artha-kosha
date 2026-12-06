@@ -21,6 +21,8 @@
     "emulator": "bunx firebase-tools emulators:start --project artha-kosha-dev",
     "seed": "bun scripts/seed-emulator.ts",
     "seed:remote": "bun scripts/seed-emulator.ts --remote",
+    "backup": "bun --conditions=react-server scripts/backup-now.ts",
+    "restore": "bun --conditions=react-server scripts/restore-backup.ts",
     "owner-claim": "bun scripts/set-owner-claim.ts"
   },
   "dependencies": {

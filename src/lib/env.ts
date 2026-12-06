@@ -14,7 +14,6 @@ const serverEnvSchema = z.object({
   TOKEN_ENC_KEY: z.string().optional(),
   SMS_WEBHOOK_SECRET: z.string().optional(),
   CRON_SECRET: z.string().optional(),
-  BACKUP_BUCKET: z.string().default("artha-kosha-backups"),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

@@ -498,7 +498,6 @@ Validated by Zod in `src/lib/env.ts`, lazily (never at import time, so `next bui
 | `TOKEN_ENC_KEY` | server | for Gmail / OAuth state | ≥16 chars; must be identical across deploys |
 | `SMS_WEBHOOK_SECRET` | server | for SMS | webhook returns 503 |
 | `CRON_SECRET` | server | for cron | both cron routes return 503 |
-| `BACKUP_BUCKET` | server | no (default `artha-kosha-backups`) | **currently read by nothing** |
 | `NEXT_PUBLIC_FIREBASE_API_KEY` / `_AUTH_DOMAIN` / `_PROJECT_ID` / `_APP_ID` | browser | yes | sign-in impossible |
 | `NEXT_PUBLIC_OWNER_EMAIL` | browser | cosmetic | — |
 | `NEXT_PUBLIC_USE_EMULATORS` | both | must be `false` in prod | Admin SDK routed to a non-existent emulator |
@@ -517,6 +516,7 @@ Validated by Zod in `src/lib/env.ts`, lazily (never at import time, so `next bui
 | Parser improved | Run `/api/cron/reparse` until `complete: true`; for messages older than the queue, `rebuild-ledger.ts --rescan` (or `--repair` then `--rescan`) |
 | Accounts added after rows were ingested | `rebuild-ledger.ts --relink` (re-links rows, undoes false card↔card pairs, re-pairs, recomputes months) |
 | Monthly totals look wrong | Dashboard "Recalculate" (one month) or `recomputeMonth()` per month in a script |
+| Backups | Nightly at 08:00 IST into the `backups` collection; download from `/sources`, or restore with `bun run restore --id <id> --apply --yes`; see `DEPLOYMENT.md` §Backups |
 | Mandates changed | Edit and re-run `sync-recurring-debits.ts --apply` |
 | Backfill is slow | Each sync invocation processes at most 40 messages per source; pressing "Sync now" repeatedly (or raising `maxMessages`) is the only acceleration |
 
@@ -535,7 +535,7 @@ Validated by Zod in `src/lib/env.ts`, lazily (never at import time, so `next bui
 ### 16.2 Data/model debt
 
 1. **`users` and `idempotency` collections are declared but unused** — dead code / reserved placeholders. Remove or use.
-2. **`BACKUP_BUCKET` is read by nothing** and `IngestRun.kind` includes `"backup"` with no writer. There is **no backup of any kind** beyond Firestore's own durability.
+2. ~~`BACKUP_BUCKET` is read by nothing and `IngestRun.kind` includes `"backup"` with no writer.~~ **Resolved 2026-12-06:** snapshots live in the `backups` collection (metadata) plus one `backups/{id}/chunks/{n}` document each; `/api/cron/backup` writes one daily with an `ingestRuns` receipt of kind `backup`, and `scripts/restore-backup.ts` restores it. The unused `BACKUP_BUCKET` variable is gone.
 3. **No account balances.** `accounts` stores no opening/current balance; the UI shows *cycle spend*, which is not a balance and cannot produce net worth.
 4. **Credit limit is stored but unused.** `Account.creditLimitPaise` exists and is editable; no utilisation is computed or shown.
 5. **Audit coverage is uneven.** Ledger mutations, pairing, relabel and sender-ignore write `audit`; **account create/edit/deactivate, alert dismiss, and ignore-restore do not.**
@@ -603,10 +603,7 @@ Ordered by the value/effort ratio I would defend, with the evidence for each ite
 **Risk:** low. Purely presentational over existing data.
 
 ### B. Backups and restore
-**Missing:** no backup writer at all. `BACKUP_BUCKET` (default `artha-kosha-backups`) and `IngestRun.kind: "backup"` are the only traces; the R2/GCS bucket does not exist.
-**What "done" looks like:** a `CRON_SECRET`-guarded export job that writes a dated JSON/NDJSON snapshot of `txn`, `stats_months`, `accounts`, `categories`, `merchantRules`, `recurringDebits`, `ignoredSenders` to object storage; an `ingestRuns` receipt per run; a documented, *tested* restore procedure; retention policy.
-**Dependencies:** choosing the storage primitive (GCS vs R2/S3) and provisioning it; the service account currently 403s on some admin operations, so verify write permission early.
-**Risk:** medium — an untested restore is not a backup, so this milestone must include a restore drill into the emulator.
+**Resolved 2026-12-06.** No object storage was added: a snapshot is Firestore-native, so it needs no new service and no new permissions. `src/lib/backup/writer.ts` streams every collection into NDJSON (one document per line, `Timestamp`/`GeoPoint`/`Reference`/bytes tagged by `codec.ts`) and splits it into `backups/{id}/chunks/{n}` documents; `prune.ts` keeps 7 dailies, 4 Sundays and 6 first-of-months under a 400 MB cap; `/api/cron/backup` (08:00 IST) writes it with an `ingestRuns` receipt of kind `backup`; `/api/backups/{id}/download` returns the file to the owner; `/sources` shows the last snapshot and warns when the last complete one is over 36 hours old; `/api/health` reports its age. `scripts/restore-backup.ts` restores it, and the emulator drill (wipe → restore → `recomputeMonth` matches the snapshot) runs in `tests/emulator/backup.test.ts`.
 
 ### C. Management UI for merchant rules and recurring mandates
 **Missing:** merchant rules are created only by the "remember" checkbox on txn save/edit and are otherwise invisible; mandates are created only by `scripts/sync-recurring-debits.ts`, with hardcoded values in TypeScript.
@@ -648,7 +645,7 @@ Ordered by the value/effort ratio I would defend, with the evidence for each ite
 1. **Run `/api/cron/reparse` once against production** and confirm `"complete": true` (never executed).
 2. **UI gaps found during this review:** editing the amount of a split row desynchronises `byCategory`; a split cannot be unsplit; account and alert-dismiss actions write no audit row; "Recalculate" cannot repair a split inconsistency.
 3. **Remove or use the dead `users` and `idempotency` collections.**
-4. **Reconcile `DEPLOYMENT.md` with behaviour:** backfill throughput wording, and the fact that `BACKUP_BUCKET` currently does nothing.
+4. **Reconcile `DEPLOYMENT.md` with behaviour:** backfill throughput wording. (The `BACKUP_BUCKET` half is moot: the variable is gone and backups are Firestore-native.)
 5. **Gmail OAuth publishing status:** an External app in *Testing* expires refresh tokens every 7 days; leaving it there is a recurring manual chore.
 
 ### J. Explicitly deferred (raise only if the owner asks)

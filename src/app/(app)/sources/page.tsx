@@ -5,6 +5,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
 import { serverEnv } from "@/lib/env";
 import {
+  createBackupAction,
   dismissAlertAction,
   disconnectSourceAction,
   ignoreSenderAction,
@@ -13,8 +14,9 @@ import {
 import { SyncNowButton } from "@/components/sync-button";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, formatDateTimeInIst } from "@/lib/dates";
+import { describeBackupAge, formatBytes } from "@/lib/backup/format";
 import { formatPaise } from "@/lib/money";
-import type { IgnoredSender, RawAlert, Source } from "@/lib/types";
+import type { Backup, IgnoredSender, RawAlert, Source } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Sources" };
 export const dynamic = "force-dynamic";
@@ -136,12 +138,13 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const afterParam = Number(first(params.after));
   const cursorMs = Number.isFinite(afterParam) && afterParam > 0 ? afterParam : null;
 
-  const [sourcesSnap, review, total, ignoredSnap, runsSnap, headerList] = await Promise.all([
+  const [sourcesSnap, review, total, ignoredSnap, runsSnap, backupsSnap, headerList] = await Promise.all([
     collections.sources().get(),
     loadReview(sourceFilter, cursorMs),
     countPending(sourceFilter),
     collections.ignoredSenders().orderBy("lastUsedAt", "desc").limit(12).get(),
     collections.ingestRuns().orderBy("startedAt", "desc").limit(6).get(),
+    collections.backups().orderBy("createdAt", "desc").limit(6).get(),
     headers(),
   ]);
 
@@ -162,6 +165,15 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
 
   const runs = runsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const ignored = ignoredSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as IgnoredSender) }));
+  const backups = backupsSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Backup) }));
+  const latestBackup = backups[0] ?? null;
+  const lastComplete = backups.find((backup) => backup.status === "complete") ?? null;
+  const backupAgeHours = lastComplete
+    ? (Date.now() - lastComplete.createdAt.toMillis()) / 3_600_000
+    : null;
+  const backupIsStale = backupAgeHours === null || backupAgeHours > 36;
+  const recentRuns = runs.slice(0, 3);
+  const recentFailures = recentRuns.filter((run) => run.failed > 0 || run.error).length;
 
   return (
     <div className="space-y-6">
@@ -374,6 +386,66 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
       </section>
 
       <section className="space-y-2 rounded-[var(--radius)] border bg-card p-4">
+        <h2 className="text-sm font-medium">Backups</h2>
+        {backupIsStale ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/40 px-3 py-2 text-sm text-danger"
+          >
+            <span>
+              {lastComplete
+                ? `Last good backup was ${describeBackupAge(backupAgeHours ?? 0)}.`
+                : "No backup yet."}
+            </span>
+            <form action={createBackupAction}>
+              <Button type="submit" variant="outline" size="sm">
+                Run backup now
+              </Button>
+            </form>
+          </div>
+        ) : null}
+        {latestBackup ? (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm">
+                Last snapshot {formatDateTimeInIst(latestBackup.createdAt.toDate())} ·{" "}
+                <span
+                  className={
+                    latestBackup.status === "complete"
+                      ? "text-primary"
+                      : latestBackup.status === "running"
+                        ? "text-muted-foreground"
+                        : "text-danger"
+                  }
+                >
+                  {latestBackup.status}
+                </span>
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {latestBackup.docCount} documents · {formatBytes(latestBackup.bytes)} ·{" "}
+                {latestBackup.chunkCount} chunk(s)
+                {latestBackup.error ? ` · ${latestBackup.error}` : ""}
+              </p>
+            </div>
+            {latestBackup.status !== "running" ? (
+              <Button asChild variant="outline" size="sm">
+                <a href={`/api/backups/${latestBackup.id}/download`}>Download</a>
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No backup yet. The nightly cron writes one at 08:00 IST.
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          One snapshot a day at 08:00 IST (<code>vercel.json</code>). Seven dailies, four Sundays
+          and six first-of-months survive; older snapshots and their chunks are deleted. The
+          download is the off-site copy — keep one in Google Drive.
+        </p>
+      </section>
+
+      <section className="space-y-2 rounded-[var(--radius)] border bg-card p-4">
         <h2 className="text-sm font-medium">Scheduled sync</h2>
         <p className="text-xs text-muted-foreground">
           Vercel runs this once a day (<code>vercel.json</code>, 07:30 IST) with{" "}
@@ -417,6 +489,11 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
 
       <section className="space-y-2">
         <h2 className="text-sm font-medium">Recent runs</h2>
+        {recentFailures > 0 ? (
+          <p className="text-xs text-danger">
+            {recentFailures} of the last {recentRuns.length} runs reported a failure.
+          </p>
+        ) : null}
         {runs.length === 0 ? (
           <p className="text-sm text-muted-foreground">No sync has run yet.</p>
         ) : (

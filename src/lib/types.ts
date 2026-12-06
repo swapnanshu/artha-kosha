@@ -202,6 +202,27 @@ export interface IngestRun {
   startedAt: Timestamp;
 }
 
+/**
+ * One Firestore-native snapshot. `running` is written before the first doc and
+ * replaced at the end, so an interrupted run is visible rather than invisible.
+ */
+export type BackupKind = "daily" | "weekly" | "monthly" | "manual";
+export type BackupStatus = "running" | "complete" | "partial";
+
+export interface Backup {
+  kind: BackupKind;
+  status: BackupStatus;
+  createdAt: Timestamp;
+  finishedAt: Timestamp | null;
+  docCount: number;
+  docCounts: Record<string, number>;
+  chunkCount: number;
+  bytes: number;
+  includesRawAlerts: boolean;
+  error: string | null;
+  durationMs: number;
+}
+
 export interface AuditEntry {
   actor: string;
   action: string;
