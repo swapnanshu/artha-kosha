@@ -432,3 +432,36 @@ a fresh `recomputeMonth` both equal the snapshot — **passed**. Run it with
 | **Rotated `TOKEN_ENC_KEY`** | Nothing to restore: the sealed Gmail tokens can no longer be read. Reconnect both inboxes; the ledger is untouched |
 | **Firestore project deleted** | **Not recoverable from the app.** The `backups` collection lived in that project. Only the Drive download can be turned back into data (`bun run restore` needs the project, so re-create it, deploy, then import the NDJSON) |
 | **Accidental delete of one transaction** | Not a backup case: deletion is soft, so set `deletedAt` back to `null` on that `txn` document (the `audit` row records what it was) |
+
+## 10. When a balance looks wrong
+
+A balance is `anchor + every movement since the anchor's month`, so a wrong
+number has only three possible causes: a stale anchor, a missing or extra row,
+or a transfer the pairing heuristic did not see.
+
+1. **Reconcile that account.** `/accounts` → the account card → **Reconcile with
+   a statement**, enter what the bank or card app shows today. This writes a new
+   anchor at the start of this month and records the gap in a
+   `balance.reconcile` audit row. Reconciling twice to the same amount is
+   idempotent.
+2. **If the gap is large or keeps recurring, look for unpaired transfers.**
+   Open a suspicious row in `/ledger/[id]` and use **Link to a matching
+   transfer**. A missing pair shows both legs as
+   income and spending in the same month, which overstates both sides but leaves
+   each account's `byAccount` movement correct.
+3. **If a row is misattributed to the wrong account**, fix it with Edit on
+   `/ledger/[id]` (the month counters follow the account change), then reconcile
+   again.
+4. **Only if the ledger itself is suspect** (a polluted import, a month whose
+   counters disagree with its rows), re-run the relink pass:
+
+   ```bash
+   bun --conditions react-server scripts/rebuild-ledger.ts --relink
+   ```
+
+   It re-pairs equal-and-opposite rows and rebuilds the affected month counters;
+   reconcile the account afterwards so the anchor reflects the cleaned ledger.
+
+Never "fix" a balance by editing `accounts.openingBalancePaise` in the console:
+the mirror and `balanceAnchors` would then disagree, and the next reconcile
+overwrites the edit anyway.

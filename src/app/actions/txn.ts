@@ -9,6 +9,7 @@ import { txnInputSchema } from "@/lib/schemas";
 import { clearSplits, createTxn, setSplits, softDeleteTxn, updateTxn } from "@/lib/firestore/txnWrite";
 import { collections } from "@/lib/firestore/collections";
 import { unmergeAlert } from "@/lib/firestore/unmerge";
+import { pairTxns, unpairTxns } from "@/lib/firestore/pairing";
 import { recomputeMonth } from "@/lib/firestore/stats";
 import type { FormState } from "@/lib/form-state";
 import type { TxnSplitLine } from "@/lib/types";
@@ -228,6 +229,41 @@ export async function unmergeAlertAction(formData: FormData): Promise<void> {
   await unmergeAlert(id, alertId, session.email);
   refresh();
   revalidatePath(`/ledger/${id}`);
+}
+
+/** The owner's override for a transfer the heuristic missed or got wrong. */
+export async function pairTxnAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const session = await requireOwner();
+  const id = field(formData, "id");
+  const counterpartId = field(formData, "counterpartId");
+  if (!id || !counterpartId) {
+    return { status: "error", message: "Choose the row to link with this one." };
+  }
+
+  try {
+    await pairTxns(id, counterpartId, session.email);
+    refresh();
+    revalidatePath(`/ledger/${id}`);
+    revalidatePath(`/ledger/${counterpartId}`);
+    return { status: "ok", message: "Linked as an internal transfer." };
+  } catch (error) {
+    return { status: "error", message: messageOf(error) };
+  }
+}
+
+export async function unpairTxnAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const session = await requireOwner();
+  const id = field(formData, "id");
+  if (!id) return { status: "error", message: "Missing transaction id." };
+
+  try {
+    const ids = await unpairTxns(id, session.email);
+    refresh();
+    for (const rowId of ids) revalidatePath(`/ledger/${rowId}`);
+    return { status: "ok", message: "Unlinked. Both rows are Uncategorised again." };
+  } catch (error) {
+    return { status: "error", message: messageOf(error) };
+  }
 }
 
 /** The repair button: rebuild one month's counters from the ledger itself. */

@@ -70,6 +70,65 @@ describe("balanceFrom", () => {
   });
 });
 
+describe("balanceFrom as arithmetic", () => {
+  // A deterministic generator: the same 200 sequences on every machine, so a
+  // failure is reproducible instead of a once-in-a-hundred mystery.
+  function pick(seed: { value: number }, max: number): number {
+    seed.value = (seed.value * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed.value % max;
+  }
+
+  test("200 random movement sequences equal the anchor plus their sum", () => {
+    const seed = { value: 42 };
+    for (let run = 0; run < 200; run += 1) {
+      const anchorPaise = pick(seed, 10_000_000) - 5_000_000;
+      const months = ["2026-09", "2026-10", "2026-11", "2026-12", "2027-01"];
+      const movements = months.map(() => pick(seed, 400_000) - 200_000);
+      const byMonth = Object.fromEntries(
+        months.map((month, index) => [month, { byAccount: { [account]: movements[index]! } }]),
+      );
+      const expected = anchorPaise + movements.reduce((sum, amount) => sum + amount, 0);
+
+      expect(balanceFrom({ anchorPaise, anchorYearMonth: months[0]!, byMonth, accountId: account })).toBe(
+        expected,
+      );
+    }
+  });
+
+  test("reversing every movement returns the anchor", () => {
+    const seed = { value: 7 };
+    for (let run = 0; run < 50; run += 1) {
+      const anchorPaise = pick(seed, 4_000_000);
+      const months = ["2026-11", "2026-12", "2027-01"];
+      const movements = months.map(() => pick(seed, 300_000) - 150_000);
+
+      const forward = Object.fromEntries(
+        months.map((month, index) => [month, { byAccount: { [account]: movements[index]! } }]),
+      );
+      const settled = balanceFrom({
+        anchorPaise,
+        anchorYearMonth: months[0]!,
+        byMonth: forward,
+        accountId: account,
+      });
+
+      // The same rows, undone: the anchor becomes the settled balance and each
+      // movement is negated, which must land back on the original anchor.
+      const backward = Object.fromEntries(
+        months.map((month, index) => [month, { byAccount: { [account]: -movements[index]! } }]),
+      );
+      expect(
+        balanceFrom({
+          anchorPaise: settled,
+          anchorYearMonth: months[0]!,
+          byMonth: backward,
+          accountId: account,
+        }),
+      ).toBe(anchorPaise);
+    }
+  });
+});
+
 describe("month helpers", () => {
   test("monthsAfter is strictly after the anchor month", () => {
     expect(monthsAfter("2026-11", "2027-02")).toEqual(["2026-12", "2027-01", "2027-02"]);

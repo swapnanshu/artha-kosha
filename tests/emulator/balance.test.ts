@@ -2,7 +2,7 @@ import "./env";
 
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { collections } from "@/lib/firestore/collections";
-import { createTxn } from "@/lib/firestore/txnWrite";
+import { createTxn, softDeleteTxn } from "@/lib/firestore/txnWrite";
 import { loadBalances } from "@/lib/queries/balances";
 import { idleForm } from "@/lib/form-state";
 import { yearMonthInIst } from "@/lib/dates";
@@ -161,6 +161,72 @@ describe("manual anchors", () => {
     const balance = (await loadBalances()).get(id);
     expect(balance?.balancePaise).toBe(-1_240_000);
     expect(balance?.anchorSource).toBe("manual");
+  });
+
+  test("an anchor plus three months of movements reads anchor + their sum", async () => {
+    await accountActions.saveAccountAction(idleForm, form(bankFields()));
+    const id = await onlyAccountId();
+    await accountActions.saveAccountAction(
+      idleForm,
+      form(bankFields({ id, openingBalance: "100000", openingBalanceAt: "2026-09-01" })),
+    );
+
+    const rows: Array<[number, "debit" | "credit", string]> = [
+      [100_000, "debit", "2026-09-15T10:00:00Z"],
+      [200_000, "debit", "2026-10-15T10:00:00Z"],
+      [500_000, "credit", "2026-11-15T10:00:00Z"],
+    ];
+    for (const [amountPaise, direction, occurredAt] of rows) {
+      await createTxn(
+        {
+          amountPaise,
+          direction,
+          categoryId: direction === "credit" ? "salary" : "groceries",
+          accountId: id,
+          occurredAt: new Date(occurredAt),
+          paymentMode: "upi",
+          merchantRaw: null,
+          last4: null,
+          referenceId: null,
+          notes: null,
+        },
+        "owner@example.com",
+        false,
+      );
+    }
+
+    // ₹1,00,000 − ₹1,000 − ₹2,000 + ₹5,000 = ₹1,02,000
+    expect((await loadBalances()).get(id)?.balancePaise).toBe(10_200_000);
+  });
+
+  test("soft deleting a row pulls exactly its movement out of the balance", async () => {
+    await accountActions.saveAccountAction(idleForm, form(bankFields()));
+    const id = await onlyAccountId();
+    await accountActions.saveAccountAction(
+      idleForm,
+      form(bankFields({ id, openingBalance: "50000", openingBalanceAt: monthStartInput() })),
+    );
+
+    const txnId = await createTxn(
+      {
+        amountPaise: 200_000,
+        direction: "debit",
+        categoryId: "groceries",
+        accountId: id,
+        occurredAt: new Date(),
+        paymentMode: "upi",
+        merchantRaw: "BigBasket",
+        last4: null,
+        referenceId: null,
+        notes: null,
+      },
+      "owner@example.com",
+      false,
+    );
+    expect((await loadBalances()).get(id)?.balancePaise).toBe(4_800_000);
+
+    await softDeleteTxn(txnId, "owner@example.com");
+    expect((await loadBalances()).get(id)?.balancePaise).toBe(5_000_000);
   });
 
   test("an account with no anchor reports no balance, never zero", async () => {

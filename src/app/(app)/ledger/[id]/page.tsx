@@ -3,9 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { collections } from "@/lib/firestore/collections";
 import { getTxn } from "@/lib/firestore/txnWrite";
+import { findPairCandidates, findPairCounterpart } from "@/lib/firestore/pairing";
 import { deleteTxnAction, unmergeAlertAction } from "@/app/actions/txn";
 import { TxnForm } from "@/components/txn-form";
 import { RemoveSplit, SplitEditor } from "@/components/split-editor";
+import { PairWithTransfer, UnlinkTransfer } from "@/components/pair-transfer";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, toDatetimeLocalIst } from "@/lib/dates";
 import type { RawAlert, Source } from "@/lib/types";
@@ -41,9 +43,19 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
     name: doc.data().name,
     kind: doc.data().kind,
   }));
+  const allAccounts = accountsSnap.docs.map((doc) => ({ id: doc.id, name: doc.data().name }));
   const accounts = accountsSnap.docs
     .map((doc) => ({ id: doc.id, name: doc.data().name, isActive: doc.data().isActive }))
     .filter((account) => account.isActive);
+
+  // Only one of these can apply to a row: a pair names its other leg, an
+  // unpaired row may offer candidates, and anything else needs no query.
+  const counterpart = txn.transferGroupId
+    ? await findPairCounterpart(txn.transferGroupId, txn.id)
+    : null;
+  const pairCandidates = txn.transferGroupId
+    ? []
+    : await findPairCandidates(txn, allAccounts);
 
   // Which channel(s) actually produced this row, instead of a hardcoded word.
   const sourceNames = [
@@ -117,6 +129,40 @@ export default async function TxnDetailPage({ params }: { params: Promise<{ id: 
           initial={initialSplits}
         />
         {initialSplits.length > 0 ? <RemoveSplit id={txn.id} /> : null}
+      </section>
+
+      <section className="rounded-[var(--radius)] border bg-card p-4">
+        <h2 className="mb-3 text-sm font-medium">Transfer</h2>
+        {txn.transferGroupId ? (
+          <UnlinkTransfer
+            id={txn.id}
+            counterpart={
+              counterpart
+                ? {
+                    id: counterpart.id,
+                    amountPaise: counterpart.amountPaise,
+                    merchantRaw: counterpart.merchantRaw,
+                  }
+                : null
+            }
+          />
+        ) : txn.deletedAt ? (
+          <p className="text-sm text-muted-foreground">A deleted row cannot be linked to a transfer.</p>
+        ) : !txn.accountId ? (
+          <p className="text-sm text-muted-foreground">
+            Assign an account to this row before linking it to a transfer.
+          </p>
+        ) : (
+          <PairWithTransfer
+            id={txn.id}
+            candidates={pairCandidates.map((candidate) => ({
+              id: candidate.id,
+              merchantRaw: candidate.merchantRaw,
+              occurredAt: candidate.occurredAt,
+              accountName: candidate.accountName,
+            }))}
+          />
+        )}
       </section>
 
       <section className="rounded-[var(--radius)] border bg-card p-4">

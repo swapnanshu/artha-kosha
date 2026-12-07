@@ -72,8 +72,8 @@ describe("createBackup", () => {
 
     expect(backup.status).toBe("complete");
     expect(backup.docCounts.txn).toBe(3);
-    expect(backup.docCounts.categories).toBe(5);
-    expect(backup.docCount).toBe(8);
+    expect(backup.docCounts.categories).toBe(6);
+    expect(backup.docCount).toBe(9);
     expect(backup.bytes).toBeGreaterThan(0);
     expect(backup.chunkCount).toBeGreaterThan(0);
 

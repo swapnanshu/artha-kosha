@@ -182,9 +182,10 @@ These are load-bearing; any V2 feature must respect them.
 | `txn` | auto | The ledger rows (one per payment) incl. splits | ingest, Server Actions, scripts |
 | `rawAlerts` | `{sourceId}_{externalId}` | Immutable-ish copy of every parsed alert (body capped 4 KB) with parse verdict | ingest, reparse, review actions |
 | `dedupeKeys` | `amt-{paise}-{dir}-{dayIndex}-{token}-{last4}` | Mutex documents preventing two rows for one payment | ingest, unmerge |
-| `stats_months` | `YYYY-MM` | Per-month aggregates (`inflow`, living/investment outflow, `byCategory`, `byMode`, `txnCount`) | every ledger mutation, recompute |
+| `stats_months` | `YYYY-MM` | Per-month aggregates (`inflow`, living/investment outflow, `byCategory`, `byMode`, `txnCount`) plus `byAccount`: each account's signed movement (credits − debits) | every ledger mutation, recompute |
 | `sources` | `gmail-primary`, `gmail-secondary`, `sms-phone` | One row per ingest channel: sealed Gmail token, cursor, backfill state, last error | OAuth callback, sync, SMS route |
-| `accounts` | auto (seeded ones fixed: `hdfc-savings`, `icici-credit-card`, `cash`) | Bank/card/wallet/cash records incl. `creditLimitPaise`, `statementDay`, `paymentDays` (days allowed after the statement) | Accounts UI, seed script |
+| `accounts` | auto (seeded ones fixed: `hdfc-savings`, `icici-credit-card`, `cash`) | Bank/card/wallet/cash records incl. `creditLimitPaise`, `statementDay`, `paymentDays` (days allowed after the statement), and `openingBalancePaise`/`openingBalanceAt` (a mirror of the newest anchor) | Accounts UI, seed script |
+| `balanceAnchors` | auto | One signed balance at the start of an IST month per account: `{accountId, balancePaise, at, source: statement\|manual, note}`. The newest per account is the anchor a balance is derived from | `/accounts` reconcile form, account save with a balance, scripts |
 | `categories` | slug (`groceries`, `dining`, …) | 16 system categories with `kind` ∈ expense/investment/income/transfer/uncategorised | seed script, mandate script |
 | `merchantRules` | normalised merchant slug | Learned merchant → category (and account) mapping | "remember" checkbox on txn save/edit |
 | `recurringDebits` | `idbi-home-loan-emi`, `idbi-loan-insurance` | Standing mandates (label, amount ± tolerance, day, sender pattern) | `sync-recurring-debits.ts` |
@@ -338,6 +339,8 @@ On a match the parser **merges instead of duplicating**: fills gaps (account, la
 
 After a row is committed (best effort; a failure never fails the ingest), `tryPairTransfer()` looks for a counterpart within ±5 days, same amount, opposite direction, **different** account, requiring that a credit card is involved or the alert itself said "bill payment"/"self transfer". Two credit cards can never settle each other. On a pair, both legs get `isInternalTransfer = true`, a shared `transferGroupId`, and the category `card-bill` or `self-transfer` — which removes them from inflow/outflow and from the category breakdown. The counterpart scan takes the first 20 candidates and pairs at most one.
 
+The heuristic is only a first pass. `/ledger/[id]` offers **Link to a matching transfer** for an unpaired row: the same ±10-day, same-amount, opposite-direction, different-account scan, listed as at most five one-click forms. `pairTxns()` re-validates inside a transaction (neither row deleted or already paired), writes both legs and both months' counters atomically, and records one `txn.pair` audit row with both ids. **Unlink** calls `unpairTxns()`, which returns both rows to `categoryId: 'uncategorised'` and `categorySource: 'manual'` rather than guessing back the category the pair overwrote, applies the counter deltas, and writes one `txn.unpair` audit row. No index is added: the candidate scan uses the existing `amountPaise + direction + occurredAt` index.
+
 ### 9.7 Recurring mandates (NACH)
 
 `recurringDebits` documents carry a label, category, expected amount, `tolerancePercent`, expected IST day ± `dayTolerance`, a sender fragment and an optional payment mode. `matchRecurringDebit()` requires sender + direction (+ mode if set) + amount inside the window + day inside the window, and picks the closest amount. On a match, ingest **uses the mandate's label as the merchant**, its category, and **adopts the matched amount as the new expectation** (`amountPaise`, `hitCount`, `lastMatchedAt`), so a floating-rate EMI revision is absorbed.
@@ -372,6 +375,12 @@ Splits override the category breakdown: when `splits` is non-empty, `byCategory`
 `applyStats()` writes nested-map `FieldValue.increment()` deltas with `recomputedAt`, inside the caller's transaction. `getMonthStats()` returns the stored document, or **recomputes the month from the ledger if the document does not exist** (a month the ledger never wrote is absent, and callers treat absence as zero). `recentMonths(limit, until)` performs `getAll()` point reads over computed `YYYY-MM` ids.
 
 Because every mutation writes the counters atomically, the aggregates are *usually* correct by construction; recompute exists as the repair path (dashboard "Recalculate", scripts).
+
+**`byAccount` and the balance model.** `contributionOf` also bumps `byAccount[accountId]` by `+amount` for a credit and `−amount` for a debit, *before* the transfer early-return: money moved between the owner's own accounts still changes both accounts, it just is not income or spending. This is what makes a balance cheap to derive.
+
+A balance is **anchor + every movement from the anchor's month onward**: `balanceFrom()` in `balance-math.ts`. The anchor is stored at the first instant of an IST month, so its own month's movements happened after it and are applied too; a missing `stats_months` document is zero movement, not an error. Sign convention: a balance is what the account holds, so a credit card owed ₹12,400 reads `−1_240_000` and every view renders it as *owed* without special-casing the account kind.
+
+**Reconcile rule.** "My bank says ₹X" writes one anchor dated the start of the current IST month with `balancePaise = observed − this month's byAccount movement` (already in the stats document), so the derived balance equals exactly what the owner read. For a credit card the owner enters the amount owed and the action negates it. The gap against the previous derivation is recorded in the `balance.reconcile` audit row, not refused; a month document that has never been written is recomputed first rather than assumed zero. An account with no anchor renders **no balance** (a prompt to add one), never ₹0.
 
 ### 9.10 Category assignment priority
 
@@ -536,12 +545,12 @@ Validated by Zod in `src/lib/env.ts`, lazily (never at import time, so `next bui
 
 1. **`users` and `idempotency` collections are declared but unused** — dead code / reserved placeholders. Remove or use.
 2. ~~`BACKUP_BUCKET` is read by nothing and `IngestRun.kind` includes `"backup"` with no writer.~~ **Resolved 2026-12-06:** snapshots live in the `backups` collection (metadata) plus one `backups/{id}/chunks/{n}` document each; `/api/cron/backup` writes one daily with an `ingestRuns` receipt of kind `backup`, and `scripts/restore-backup.ts` restores it. The unused `BACKUP_BUCKET` variable is gone.
-3. **No account balances.** `accounts` stores no opening/current balance; the UI shows *cycle spend*, which is not a balance and cannot produce net worth.
-4. **Credit limit is stored but unused.** `Account.creditLimitPaise` exists and is editable; no utilisation is computed or shown.
+3. ~~**No account balances.**~~ **Resolved (V2 M3): balances are anchored — see §8.2 and §9.9.** `balanceAnchors` holds one signed balance per stated month per account, mirrored to `accounts.openingBalance*`; `stats_months.byAccount` carries the signed movement, so a balance is `anchor + movements` and the dashboard derives net worth from it.
+4. ~~**Credit limit is stored but unused.**~~ **Resolved:** `Account.creditLimitPaise` drives the utilisation bar on `/accounts` and the dashboard Cards panel (`listAccountsWithSpend` → `utilisationBasisPoints`, warning threshold ≥ 80%).
 5. **Audit coverage is uneven.** Ledger mutations, pairing, relabel and sender-ignore write `audit`; **account create/edit/deactivate, alert dismiss, and ignore-restore do not.**
 6. **Stats can drift from ledger in one edge case:** `updateTxn` keeps existing `splits` while changing `amountPaise`, so editing the amount of a split row leaves `byCategory` summing to the old total. Recompute does not fix the underlying inconsistency because it recomputes from the same splits. (Flagged, not currently reachable by design intent — but reachable in the UI.)
 7. **A split cannot be removed through the UI.** `saveSplitsAction` requires ≥2 lines that sum exactly, so once split there is no "unsplit" path.
-8. **No manual pair/unpair UI.** Unpairing requires the `--relink` script.
+8. ~~**No manual pair/unpair UI.**~~ **Resolved (V2 M3-T5):** `/ledger/[id]` links an unpaired row to a candidate leg and unlinks a pair; see §9.6.
 9. **Dashboard reads 12 months of stats (`recentMonths(12, month)`) but renders 6** — 6 wasted point reads per render.
 10. **`recomputeMonth` caps at 5000 rows per month**; a month larger than that would be silently truncated.
 
@@ -597,7 +606,7 @@ Production status at the time of writing: deployed and working for the owner; da
 Ordered by the value/effort ratio I would defend, with the evidence for each item and its dependencies. These are *candidates*; the TPM owns prioritisation.
 
 ### A. Credit-card utilisation
-**Missing:** `accounts.creditLimitPaise` is captured and editable but never used; `types.ts` says so explicitly ("no utilisation gauge is rendered in v1"). The dashboard card panel and `/accounts` show cycle spend only.
+**Resolved.** `utilisationBasisPoints` is computed by `listAccountsWithSpend()` and rendered on both `/accounts` and the dashboard Cards panel; a card with no limit renders no gauge.
 **What "done" looks like:** utilisation = cycle spend ÷ credit limit, a bar with a warning threshold, and the number on both `/accounts` and the dashboard Cards panel; handle "no limit set" explicitly.
 **Dependencies:** none new — `listAccountsWithSpend()` already fetches the card's cycle spend in the same pass.
 **Risk:** low. Purely presentational over existing data.
@@ -623,7 +632,7 @@ Ordered by the value/effort ratio I would defend, with the evidence for each ite
 **Dependencies:** needs a decision on where the anchor comes from (manual entry vs statement), and probably a "reconciliation" flow; interacts with transfer pairing (§9.6) because an unpaired transfer double-counts.
 **Risk:** high — this is the first feature that requires the ledger to be *complete* rather than *useful*; pairing misses become visible errors.
 
-**Implemented (V2 M3).** `balanceAnchors` holds one signed balance per stated month, mirrored to `accounts.openingBalance*`; `stats_months.byAccount` carries each account's signed movement, so a balance is anchor + movements and costs a handful of point reads. An anchor is always written at the start of an IST month; reconciling mid-month records the observed balance minus that month's already-recorded movement, and the difference against the previous derivation is stored in the `balance.reconcile` audit row rather than refused. Credit cards store the negative of the amount owed, so no view branches on account kind. Net worth (§E) is still to come in M3-T4.
+**Implemented (V2 M3).** `balanceAnchors` holds one signed balance per stated month, mirrored to `accounts.openingBalance*`; `stats_months.byAccount` carries each account's signed movement, so a balance is anchor + movements and costs a handful of point reads. An anchor is always written at the start of an IST month; reconciling mid-month records the observed balance minus that month's already-recorded movement, and the difference against the previous derivation is stored in the `balance.reconcile` audit row rather than refused. Credit cards store the negative of the amount owed, so no view branches on account kind. Net worth is on the dashboard (`Σ balances`, split into assets and liabilities, `(partial)` and a no-anchor count when an active account is unanchored), and manual pair/unpair keeps unpaired transfers from showing up as spending (§9.6).
 
 ### F. Budgets and savings targets
 **Missing:** nothing exists — no collection, no UI, no concept.

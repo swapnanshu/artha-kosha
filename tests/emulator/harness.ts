@@ -18,6 +18,7 @@ export const CATEGORY_KINDS: Record<string, CategoryKind> = {
   salary: "income",
   investments: "investment",
   "self-transfer": "transfer",
+  "card-bill": "transfer",
 };
 
 export async function resetDb(): Promise<void> {
