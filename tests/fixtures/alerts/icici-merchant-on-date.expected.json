@@ -1,20 +1,20 @@
 {
-  "from": "rbl",
+  "from": "icici",
   "subject": "",
-  "receivedAt": "2026-12-03T03:53:10.906Z",
+  "receivedAt": "2026-12-04T10:14:00.000Z",
   "expected": {
-    "amountPaise": 755000,
+    "amountPaise": 23939,
     "direction": "debit",
-    "merchantRaw": "MERCHANT_ELEVEN",
-    "last4": null,
-    "paymentMode": "credit_card",
-    "referenceId": "REF0000000001",
+    "merchantRaw": "CAS*CTRLX TECHN",
+    "last4": "1011",
+    "paymentMode": "other",
+    "referenceId": null,
     "occurredAt": "2026-12-03T18:30:00.000Z",
     "isCardBillPayment": false,
     "isSelfTransfer": false,
     "parseStatus": "parsed",
     "confidence": 0.9,
-    "templateId": "rbl",
+    "templateId": "icici",
     "templateVersion": 1
   }
 }

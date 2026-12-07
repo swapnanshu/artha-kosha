@@ -5,7 +5,7 @@
   "expected": {
     "amountPaise": 1500,
     "direction": "credit",
-    "merchantRaw": null,
+    "merchantRaw": "MERCHANT_TWO",
     "last4": null,
     "paymentMode": "other",
     "referenceId": null,

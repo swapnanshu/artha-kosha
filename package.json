@@ -24,6 +24,7 @@
     "backup": "bun --conditions=react-server scripts/backup-now.ts",
     "restore": "bun --conditions=react-server scripts/restore-backup.ts",
     "backfill:account-stats": "bun --conditions=react-server scripts/backfill-month-account-stats.ts",
+    "repair:merchants": "bun --conditions=react-server scripts/repair-merchant-rows.ts",
     "owner-claim": "bun scripts/set-owner-claim.ts"
   },
   "dependencies": {

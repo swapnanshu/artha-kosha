@@ -59,7 +59,11 @@ const SENDERS: Array<{ id: string; pattern: RegExp; institution: string | null }
   { id: "union", pattern: /unionbank|union bank/i, institution: "Union" },
   { id: "canara", pattern: /canarabank|canara bank/i, institution: "Canara" },
   { id: "hsbc", pattern: /hsbc/i, institution: "HSBC" },
-  { id: "scb", pattern: /standardchartered|standard chartered|scb/i, institution: "Standard Chartered" },
+  {
+    id: "scb",
+    pattern: /standardchartered|standard chartered|scb/i,
+    institution: "Standard Chartered",
+  },
   { id: "dbs", pattern: /dbsbank|dbs bank/i, institution: "DBS" },
   { id: "bandhan", pattern: /bandhan/i, institution: "Bandhan" },
 ];
@@ -72,6 +76,19 @@ export function senderTemplate(from: string | null): { id: string; institution: 
 
 /** Retailer/marketing senders that never carry a bank-money alert. */
 const PROMO_ONLY_SENDERS = new Set(["samsung"]);
+
+/**
+ * A bank announcing a debit that has not happened yet has not moved money:
+ * RBL's "is scheduled for debit", IndusInd's "e-Mandate Pre-Debit
+ * Notification" and "will be auto debited". The owner can still cancel these,
+ * so they never become a ledger row; the real debit arrives as its own alert.
+ */
+const SCHEDULED_ALERT =
+  /\b(?:is|are|has\s+been|was)\s+scheduled\s+(?:for|to)\s+(?:debit|payment|be\s+debited)\b|\bscheduled\s+for\s+(?:debit|payment)\b|\bwill\s+(?:be|get)\s+(?:auto\s*)?debited\b|\bpre[- ]?debit\s+(?:notification|alert|intimation)\b|\bupcoming\s+(?:auto\s*)?(?:debit|payment)\b/i;
+
+export function isScheduledAlert(text: string): boolean {
+  return SCHEDULED_ALERT.test(text);
+}
 
 const DEBIT_WORDS =
   /\b(debited|debit|spent|withdrawn|withdrawal|purchase|paid|sent|transferred to|dr)\b/gi;
@@ -156,7 +173,9 @@ function detectDirection(text: string): Direction | null {
   // debit word.
   const billReceived =
     /credit\s*card|card bill/i.test(text) &&
-    /(?:payment[^.]{0,60}received|thank you for your payment|payment successful|bill paid)/i.test(text);
+    /(?:payment[^.]{0,60}received|thank you for your payment|payment successful|bill paid)/i.test(
+      text,
+    );
   if (billReceived && !/\b(debited|spent|withdrawn)\b/i.test(text)) return "credit";
 
   const cleaned = text.replace(/credit\s*card/gi, "card");
@@ -240,6 +259,13 @@ const MERCHANT_PATTERNS: RegExp[] = [
   /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
   // A VPA handle is the most reliable merchant identity when present.
   VPA,
+  // Wallets phrase a refund as "refund of ₹28.0 for SWIGGY BUSINESS is
+  // Completed". Without this the only later match is the footer's "from an
+  // email address that can't receive emails", which is prose, not a payee.
+  /\b(?:refund|payment|cashback|order)\s+of\s+(?:₹|rs\.?|inr)\s*[\d.,]+\s+for\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:is|was|are|were|has|have|had|completed|successful|processed|initiated|credited|debited)\b|[.,;\n]|$)/i,
+  // ICICI puts the date between the card and the payee: "spent using ICICI
+  // Bank Card XX1011 on 04-Dec-26 on CAS*CTRLX TECHN".
+  /\bon\s+\d{1,2}[-/][A-Za-z0-9]{2,9}[-/]\d{2,4}(?:[ ,T]+\d{1,2}:?\d{2}(?::\d{2})?(?:\s*[AP]M)?)?\s+on\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:avl|available|if|not|call|sms|for\s+any)\b|[.,;\n]|$)/i,
   // One slash, not three: AU writes "spent on your AU Credit Card xx7774 at
   // UPI/FEELING COMPUTERS", which the three-segment pattern above never sees.
   /\b(?:at|to|from)\s+(?:upi|imps|neft|p2m|p2a)\/([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:on|via|using|ref|for|dt\.?|dated|successful|success|has been)\b|[.,;\n]|$)/i,
@@ -247,7 +273,9 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // labelled form and real prepositional phrases name a payee. `*` is part of
   // the payee on card alerts ("at PAY*BLINKIT", "from PAY*ZOMATO").
   /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been|was|is|were|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
-  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|from|for|was|is|were|has been|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
+  // `refno`/`rrn`/`utr` close a transfer's description: "trf to FAMILY
+  // PLANNING Refno 670501240709" names the payee, not the reference.
+  /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|refno|rrn|utr|from|for|was|is|were|has been|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
   /\bfrom\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|for)\b|[.,;\n]|$)/i,
 ];
 
@@ -260,7 +288,7 @@ const TRANSACTION_VERB =
   /\b(?:debited|credited|spent|withdrawn|refund(?:ed)?|reversed|reversal|has\s+(?:a\s+)?(?:debit|credit)|has\s+been\s+(?:debited|credited)|transaction\s+of|payment\s+of)\b/i;
 
 const JUNK_MERCHANT =
-  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b/i;
+  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|email\s+address|\bthis\s+email\b|automated\s+message|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b/i;
 
 /** A candidate that opens with a function word came from prose, not a payee. */
 const PROSE_START =
@@ -291,6 +319,10 @@ export const MERCHANT_STOP = new Set([
   "credit card",
   "debit card",
   "credit refund",
+  // A bank writes "the payment of INR 7550.00 for nil" when the merchant is
+  // unknown; the literal word is never a payee.
+  "nil",
+  "na",
 ]);
 
 /**
@@ -312,11 +344,26 @@ export function cleanMerchant(value: string | null): string | null {
     .replace(/\s+/g, " ")
     .replace(/^[-:.\s]+|[-:.,;\s]+$/g, "")
     .replace(/\b(?:on|via|ref|dt|dated)\b.*$/i, "")
+    // "trf to FAMILY PLANNING Refno 670501240709": the reference is not part
+    // of the payee, and leaving it in makes the digit guard throw the name away.
+    .replace(/\b(?:refno|ref\.?\s*no|rrn|utr|order\s*id)\b.*$/i, "")
     .replace(STATUS_PHRASE, "")
     .trim();
   // Repeat: "Zomato Limited successful was" can shed one word at a time.
   while (TRAILING_STATUS.test(cleaned)) cleaned = cleaned.replace(TRAILING_STATUS, "").trim();
   cleaned = cleaned.replace(/[-:.,;\s]+$/g, "");
+  // HDFC glues the order number to the payee ("GROFERSC4747829"): a trailing
+  // digit run of five or more is a reference, never part of the name.
+  // The name must open with a letter: "022-REF0000000001" is a helpline, not a
+  // payee whose reference happened to be trimmed away.
+  const withoutReference = cleaned.replace(/\s*\d{5,}$/, "");
+  if (
+    withoutReference !== cleaned &&
+    /^[A-Za-z]/.test(withoutReference) &&
+    /[A-Za-z]{3}/.test(withoutReference)
+  ) {
+    cleaned = withoutReference;
+  }
   if (cleaned.length < 3 || cleaned.length > 60) return null;
   if (MERCHANT_STOP.has(cleaned.toLowerCase())) return null;
   // Digit groups with spaces are phone/toll-free numbers, never payees.
@@ -361,9 +408,7 @@ function plausible(parsed: Date, fallback: Date): boolean {
 
 /** dd-mm-yy, dd/mm/yyyy or 12-Nov-26 with an optional HH:MM, read as IST. */
 export function detectOccurredAt(text: string, fallback: Date): Date | null {
-  const numeric = text.match(
-    /\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:[ T,](\d{1,2}):(\d{2}))?/,
-  );
+  const numeric = text.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:[ T,](\d{1,2}):(\d{2}))?/);
   if (numeric) {
     const [, day, month, year, hour, minute] = numeric;
     const fullYear = Number(year) < 100 ? 2000 + Number(year) : Number(year);
@@ -412,15 +457,15 @@ function istWallClock(value: string): Date | null {
 export function parseAlert(alert: AlertText): ParsedAlert {
   const text = `${alert.subject ?? ""}\n${alert.body}`.trim();
   const sender = senderTemplate(alert.from);
+  // A scheduled or pre-debit notice is a promise, not a payment.
+  const scheduled = isScheduledAlert(text);
 
   const amount = findAmount(text);
   const amountPaise = amount?.paise ?? null;
   // Money is described next to its amount. A payee, card number or verb only
   // counts when it sits in that neighbourhood; footers talk about "offers that
   // may be withdrawn" and toll-free numbers, and must not fake a transaction.
-  const focus = amount
-    ? text.slice(Math.max(0, amount.index - 260), amount.index + 320)
-    : text;
+  const focus = amount ? text.slice(Math.max(0, amount.index - 260), amount.index + 320) : text;
 
   const direction = detectDirection(text);
   const isCardBill = CARD_BILL.test(text) && Boolean(direction);
@@ -449,15 +494,17 @@ export function parseAlert(alert: AlertText): ParsedAlert {
   // shows as Uncategorised, which is what the plan asks for; the old rule made
   // it `parsed_incomplete` and wrote nothing, hiding real spends such as SBI's
   // "has a debit by NACH of Rs 56,259.00".
-  let parseStatus: ParseStatus = isNonTransactionalNoise(text)
+  let parseStatus: ParseStatus = scheduled
     ? "ignored"
-    : transactional
-      ? "parsed"
-      : OTP.test(text) || PROMO.test(text)
-        ? "ignored"
-        : amountPaise !== null && direction === null
-          ? "parsed_incomplete"
-          : "unparsed";
+    : isNonTransactionalNoise(text)
+      ? "ignored"
+      : transactional
+        ? "parsed"
+        : OTP.test(text) || PROMO.test(text)
+          ? "ignored"
+          : amountPaise !== null && direction === null
+            ? "parsed_incomplete"
+            : "unparsed";
 
   // Retailer marketing (Samsung) names an "account" and a rupee figure, so it
   // slips past the promotion filter; it is still never a bank transaction.

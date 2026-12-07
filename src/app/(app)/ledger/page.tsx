@@ -52,12 +52,18 @@ function monthOptions(current: string): string[] {
   const cursor = new Date(Date.UTC(year ?? 2026, (month ?? 1) - 1, 1));
   for (let index = 0; index < 12; index += 1) {
     const shifted = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() - index, 1));
-    options.push(`${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`);
+    options.push(
+      `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`,
+    );
   }
   return options;
 }
 
-export default async function LedgerPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+export default async function LedgerPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>;
+}) {
   const params = await searchParams;
   const monthParam = first(params.month);
   const month = /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : yearMonthInIst(new Date());
@@ -137,12 +143,19 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   })();
 
   const categoryName = new Map(allCategories.map((category) => [category.id, category.name]));
-  const accountName = new Map(accounts.map((account) => [account.id, account.name]));
+  const accountLabel = new Map(
+    accounts.map((account) => [
+      account.id,
+      account.last4 ? `${account.name} ••${account.last4}` : account.name,
+    ]),
+  );
 
   // Landing back from an edit: the saved row is named here and highlighted in
   // the table below, so the confirmation is the ledger entry itself rather than
   // a link that loops back into the form it came from.
-  const updatedTxn = /^[A-Za-z0-9_-]{3,200}$/.test(updatedParam) ? await getTxn(updatedParam) : null;
+  const updatedTxn = /^[A-Za-z0-9_-]{3,200}$/.test(updatedParam)
+    ? await getTxn(updatedParam)
+    : null;
 
   const exportQuery = new URLSearchParams({ month: values.month });
   if (values.categoryId) exportQuery.set("categoryId", values.categoryId);
@@ -150,7 +163,10 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   if (values.paymentMode) exportQuery.set("paymentMode", values.paymentMode);
   if (values.q) exportQuery.set("q", values.q);
 
-  const nextQuery = new URLSearchParams({ ...values, ...(page.nextCursor ? { cursor: page.nextCursor } : {}) });
+  const nextQuery = new URLSearchParams({
+    ...values,
+    ...(page.nextCursor ? { cursor: page.nextCursor } : {}),
+  });
 
   return (
     <div className="space-y-5">
@@ -158,7 +174,8 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Ledger</h1>
           <p className="text-sm text-muted-foreground">
-            {formatYearMonth(month)} · {stats.txnCount} transactions · in {formatPaise(stats.inflowPaise)} · out{" "}
+            {formatYearMonth(month)} · {stats.txnCount} transactions · in{" "}
+            {formatPaise(stats.inflowPaise)} · out{" "}
             {formatPaise(stats.outflowLivingPaise + stats.outflowInvestmentPaise)}
           </p>
         </div>
@@ -206,8 +223,9 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
               {reviewAlert.alert.body}
             </p>
             <p className="text-xs">
-              Amount, date, mode and account are prefilled where the message allowed it. Pick the category,
-              fix anything that looks off, then save — the message is cleared from the queue.
+              Amount, date, mode and account are prefilled where the message allowed it. Pick the
+              category, fix anything that looks off, then save — the message is cleared from the
+              queue.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <form action={dismissAlertAction}>
@@ -241,8 +259,8 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
         />
         {page.ignored.length > 0 ? (
           <p className="text-xs text-muted-foreground">
-            {page.ignored.join(" and ")} ignored: this index set combines month with account and category only. Clear
-            one to use it.
+            {page.ignored.join(" and ")} ignored: this index set combines month with account and
+            category only. Clear one to use it.
           </p>
         ) : null}
       </section>
@@ -297,9 +315,11 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
                   </td>
                   <td className="px-4 py-2.5">{label}</td>
                   <td className="px-4 py-2.5 text-muted-foreground">
-                    {accountName.get(row.accountId ?? "") ?? "—"}
+                    {accountLabel.get(row.accountId ?? "") ?? "—"}
                   </td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{paymentModeLabel(row.paymentMode)}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">
+                    {paymentModeLabel(row.paymentMode)}
+                  </td>
                   <td
                     className={cn(
                       "whitespace-nowrap px-4 py-2.5 text-right font-medium",

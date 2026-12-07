@@ -6,6 +6,7 @@ import { requireOwner } from "@/lib/auth/verify-owner";
 import { adminDb } from "@/lib/firebase/admin";
 import { auditWrite } from "@/lib/firestore/audit";
 import { collections } from "@/lib/firestore/collections";
+import { accountFields } from "@/lib/account-fields";
 import { istDate, istDayParts, parseIstDateTime } from "@/lib/dates";
 import { parseRupeesToPaise } from "@/lib/money";
 import { accountInputSchema } from "@/lib/schemas";
@@ -73,10 +74,16 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
   });
 
   if (!parsed.success) {
-    return { status: "error", message: parsed.error.issues[0]?.message ?? "That account is not valid." };
+    return {
+      status: "error",
+      message: parsed.error.issues[0]?.message ?? "That account is not valid.",
+    };
   }
 
   const values = parsed.data;
+  // A kind that cannot carry a field never stores one: switching a card to a
+  // wallet must not leave a stale limit and statement window behind.
+  const supported = accountFields(values.kind);
 
   // A card's stated balance is what is owed, stored negative so one sign
   // convention holds everywhere: credits add, debits subtract.
@@ -107,12 +114,15 @@ export async function saveAccountAction(_prev: FormState, formData: FormData): P
     const after: Account = {
       ...(before ?? {}),
       ...values,
+      institution: supported.institution ? values.institution : null,
+      last4: supported.last4 ? values.last4 : null,
+      creditLimitPaise: supported.creditLimit ? values.creditLimitPaise : null,
+      statementDay: supported.statement ? values.statementDay : null,
+      paymentDays: supported.statement ? values.paymentDays : null,
       openingBalancePaise: keepsExistingAnchor
         ? (before?.openingBalancePaise ?? null)
         : signedOpening,
-      openingBalanceAt: keepsExistingAnchor
-        ? (before?.openingBalanceAt ?? null)
-        : anchorInstant,
+      openingBalanceAt: keepsExistingAnchor ? (before?.openingBalanceAt ?? null) : anchorInstant,
       isActive: before?.isActive ?? true,
       createdAt: before?.createdAt ?? (FieldValue.serverTimestamp() as unknown as Timestamp),
       updatedAt: FieldValue.serverTimestamp() as unknown as Timestamp,
