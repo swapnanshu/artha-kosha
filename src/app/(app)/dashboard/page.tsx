@@ -3,6 +3,7 @@ import Link from "next/link";
 import { collections } from "@/lib/firestore/collections";
 import { getMonthStats, recentMonths } from "@/lib/firestore/stats";
 import { listAccountsWithSpend, type AccountWithSpend } from "@/lib/queries/accounts";
+import { loadNetWorth } from "@/lib/queries/balances";
 import { recalcMonthAction } from "@/app/actions/txn";
 import { Button } from "@/components/ui/button";
 import { UtilisationBar } from "@/components/utilisation-bar";
@@ -75,7 +76,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const previous = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
 
-  const [stats, prev, trendDocs, recentSnap, categoriesSnap, accounts, sourcesSnap, pending] =
+  const [stats, prev, trendDocs, recentSnap, categoriesSnap, accounts, sourcesSnap, pending, netWorth] =
     await Promise.all([
       getMonthStats(month),
       getMonthStats(previous),
@@ -87,6 +88,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       isCurrentMonth ? listAccountsWithSpend() : Promise.resolve([] as AccountWithSpend[]),
       collections.sources().get(),
       countPending(),
+      // Net worth is "now", not the month on screen, so it is loaded the same
+      // way on every month view and never derived from the month's stats.
+      loadNetWorth(),
     ]);
 
   const categoryName = new Map(categoriesSnap.docs.map((doc) => [doc.id, doc.data().name]));
@@ -188,6 +192,60 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </form>
         </div>
       </div>
+
+      <section className="rounded-[var(--radius)] border bg-card p-4">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-muted-foreground">Net worth</p>
+            <p
+              className={cn(
+                "mt-1 text-3xl font-semibold tabular-nums",
+                netWorth.totalPaise < 0 ? "text-danger" : "",
+              )}
+            >
+              {netWorth.anchoredCount === 0 ? "—" : formatPaise(netWorth.totalPaise)}
+              {netWorth.anchoredCount > 0 && netWorth.unanchoredCount > 0 ? " (partial)" : ""}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {netWorth.anchoredCount === 0
+                ? "Add a balance on Accounts to start."
+                : [
+                    `As of ${netWorth.oldestAnchorAt ? formatDateInIst(netWorth.oldestAnchorAt) : "—"}`,
+                    netWorth.unanchoredCount === 0
+                      ? "all accounts anchored"
+                      : `${netWorth.unanchoredCount} ${netWorth.unanchoredCount === 1 ? "account has" : "accounts have"} no anchor`,
+                    netWorth.staleCount > 0
+                      ? `${netWorth.staleCount} ${netWorth.staleCount === 1 ? "anchor is" : "anchors are"} over 45 days old`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </p>
+          </div>
+          {netWorth.anchoredCount > 0 ? (
+            <dl className="flex gap-8 text-sm">
+              <div>
+                <dt className="text-xs text-muted-foreground">Assets</dt>
+                <dd className="mt-0.5 font-medium tabular-nums">
+                  {formatPaise(netWorth.assetsPaise)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Liabilities</dt>
+                <dd className="mt-0.5 font-medium tabular-nums">
+                  {formatPaise(netWorth.liabilitiesPaise)}
+                  {netWorth.liabilitiesPaise > 0 ? " owed" : ""}
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+        </div>
+        {netWorth.unanchoredCount > 0 ? (
+          <Link href="/accounts" className="mt-2 inline-block text-xs underline">
+            Anchor the missing accounts →
+          </Link>
+        ) : null}
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => (

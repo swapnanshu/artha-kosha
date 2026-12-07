@@ -45,7 +45,11 @@ function isNewer(candidate: BalanceAnchor, current: BalanceAnchor | undefined): 
 export async function loadBalances(): Promise<Map<string, AccountBalance>> {
   const accountsSnap = await collections.accounts().get();
   const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Account) }));
+  return balancesFor(accounts);
+}
 
+/** The same derivation when the caller already holds the accounts. */
+async function balancesFor(accounts: AccountWithId[]): Promise<Map<string, AccountBalance>> {
   const anchorsSnap = await collections
     .balanceAnchors()
     .orderBy("at", "desc")
@@ -114,4 +118,70 @@ export async function loadBalances(): Promise<Map<string, AccountBalance>> {
   }
 
   return balances;
+}
+
+type AccountWithId = Account & { id: string };
+
+/**
+ * The single number the product exists to show, with its gaps named.
+ *
+ * Only active accounts count; an account that has never been anchored is left
+ * out of the total rather than contributing a made-up zero, so `unanchoredCount`
+ * is what lets the view say `(partial)` instead of lying.
+ */
+export interface NetWorth {
+  totalPaise: number;
+  assetsPaise: number;
+  /** A positive magnitude: what is owed, with the cards' negative sign flipped. */
+  liabilitiesPaise: number;
+  accountCount: number;
+  anchoredCount: number;
+  unanchoredCount: number;
+  /** The oldest anchor among the counted accounts: the total's weakest link. */
+  oldestAnchorAt: Date | null;
+  staleCount: number;
+}
+
+export async function loadNetWorth(): Promise<NetWorth> {
+  const accountsSnap = await collections.accounts().get();
+  const accounts = accountsSnap.docs
+    .map((doc) => ({ id: doc.id, ...(doc.data() as Account) }))
+    .filter((account) => account.isActive);
+  const balances = await balancesFor(accounts);
+
+  let totalPaise = 0;
+  let assetsPaise = 0;
+  let liabilitiesPaise = 0;
+  let anchoredCount = 0;
+  let unanchoredCount = 0;
+  let staleCount = 0;
+  let oldestAnchorAt: Date | null = null;
+
+  for (const account of accounts) {
+    const balance = balances.get(account.id);
+    // No balance is not a zero balance: leave it out and count the gap.
+    if (!balance || balance.needsAnchor || balance.balancePaise === null) {
+      unanchoredCount += 1;
+      continue;
+    }
+    anchoredCount += 1;
+    totalPaise += balance.balancePaise;
+    if (balance.balancePaise >= 0) assetsPaise += balance.balancePaise;
+    else liabilitiesPaise += -balance.balancePaise;
+    if (balance.isStale) staleCount += 1;
+    if (balance.anchorAt && (!oldestAnchorAt || balance.anchorAt < oldestAnchorAt)) {
+      oldestAnchorAt = balance.anchorAt;
+    }
+  }
+
+  return {
+    totalPaise,
+    assetsPaise,
+    liabilitiesPaise,
+    accountCount: accounts.length,
+    anchoredCount,
+    unanchoredCount,
+    oldestAnchorAt,
+    staleCount,
+  };
 }
