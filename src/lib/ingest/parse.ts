@@ -277,6 +277,17 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // PLANNING Refno 670501240709" names the payee, not the reference.
   /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|refno|rrn|utr|from|for|was|is|were|has been|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
   /\bfrom\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|for)\b|[.,;\n]|$)/i,
+  // ICICI files the spend category after the payee: "Info: AMAZON PAY IN
+  // UTILITY". Nothing else in that template names who was paid.
+  /\binfo\s*:\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=[.,;\n]|\s+(?:the\s+available|available|avl|total)\b|$)/i,
+  // SBI's NEFT mail names the counterparty in a labelled field, never after a
+  // preposition: "Sent by: MUNDRA SOLAR PV LIMITED Sender Bank IFSC: ...".
+  /\bsent by\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()_\- ]{2,60}?)(?=\s+(?:sender|beneficiary|ifsc|date|utr|amount)\b|[.,;\n]|$)/i,
+  /\bbeneficiary name\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()_\- ]{2,60}?)(?=\s+(?:beneficiary|sender|ifsc|date|utr|amount|a\/c)\b|[.,;\n]|$)/i,
+  // A fee debit closes with a dash label: "Debited INR 59.00 on 04/09/26 -ACH
+  // CHARGES". A lowercase tail ("-dUPLICATE STATE") is a truncated fragment,
+  // not a payee, so the label has to open with a capital.
+  /\bon\s+\d{1,2}\/\d{1,2}\/\d{2,4}\s*-\s*([A-Z][A-Za-z ]{2,40})(?=[.-]|$)/,
 ];
 
 /**
@@ -290,9 +301,14 @@ const TRANSACTION_VERB =
 const JUNK_MERCHANT =
   /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|email\s+address|\bthis\s+email\b|automated\s+message|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b/i;
 
-/** A candidate that opens with a function word came from prose, not a payee. */
+/**
+ * A candidate that opens with a function word came from prose, not a payee.
+ * The word must end where the word ends: card alerts carry payees such as
+ * "PAY*BLINKIT", where `*` closes the token but the name continues, and a
+ * plain `\b` there threw the shop away.
+ */
 const PROSE_START =
-  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary)\b/i;
+  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary)(?=[\s,;.:]|$)/i;
 
 export const MERCHANT_STOP = new Set([
   "rs",

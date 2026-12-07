@@ -66,6 +66,53 @@ describe("merchant extraction", () => {
     expect(parsed.direction).toBe("credit");
     expect(parsed.merchantRaw).toBe("SWIGGY BUSINESS");
   });
+
+  test("a card swipe keeps a starred payee such as PAY*BLINKIT", () => {
+    const parsed = parse(
+      "Card swipe INR358.00 spent at PAY*BLINKIT on RBL Bank credit card (5278) on 27-11-2026.AVL limit- INR441,405.47. Not you? Call 022-62327777",
+      "rbl",
+      "Alert: Your RBL Bank Credit Card has just been swiped",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(35800);
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.merchantRaw).toBe("PAY*BLINKIT");
+  });
+
+  test("ICICI's Info field is the payee when nothing else names it", () => {
+    const parsed = parse(
+      "ICICI Bank Online Dear Customer, Your ICICI Bank Credit Card XX1011 has been used for a transaction of INR 750.00 on Feb 09, 2026 at 01:05:47. Info: AMAZON PAY IN UTILITY. The Available Credit Limit on your card is INR 1,36,946.52",
+      "credit_cards@icicibank.com",
+      "Transaction alert for your ICICI Bank Credit Card",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.merchantRaw).toBe("AMAZON PAY IN UTILITY");
+  });
+
+  test("SBI's NEFT mail names the sender in a labelled field", () => {
+    const parsed = parse(
+      "Dear Customer, Thank you for banking with State Bank of India. Your account has been credited for NEFT received as per the details given below Credited to Your A/c: XX9711 Amount: INR 2,53,404.00 UTR No.: AXNH261200041179 Date: 30/04/2026 Sent by: MUNDRA SOLAR PV LIMITED Sender Bank IFSC: UTIB0001530",
+      "neftinfo.itps@alerts.sbi.bank.in",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.merchantRaw).toBe("MUNDRA SOLAR PV LIMITED");
+  });
+
+  test("a dash label after the date names a bank charge", () => {
+    const parsed = parse(
+      "Greetings from SBI ! Your AC XXXXX579711 Debited INR 59.00 on 04/09/26 -ACH CHARGES. Avl Bal INR 1,83,779.43.-SBI",
+      "cbsalerts.sbi@alerts.sbi.bank.in",
+    );
+    expect(parsed.merchantRaw).toBe("ACH CHARGES");
+  });
+
+  test("a truncated lowercase dash tail is not a payee", () => {
+    const parsed = parse(
+      "Greetings from SBI ! Your AC XXXXX579711 Debited INR 118.00 on 13/02/26 -dUPLICATE STATE. Avl Bal INR 1,30,951.61.-SBI",
+      "cbsalerts.sbi@alerts.sbi.bank.in",
+    );
+    expect(parsed.merchantRaw).toBeNull();
+  });
 });
 
 describe("scheduled and pre-debit notices", () => {
