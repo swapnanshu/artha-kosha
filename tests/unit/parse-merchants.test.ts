@@ -106,6 +106,21 @@ describe("merchant extraction", () => {
     expect(parsed.merchantRaw).toBe("ACH CHARGES");
   });
 
+  test("line endings never change what the parser reads", () => {
+    // A CRLF checkout and an LF one must produce the same parse: a leftover
+    // `\r` used to hide a phrase terminator, so CI and the owner's Windows
+    // machine disagreed about the same marketing mail.
+    const lf = [
+      "Exciting rewards on spending",
+      "at your favourite international destinations",
+      "Now earn rewards on every transaction using your ICICI Bank Visa Credit Card XXXX.",
+      "Tap to pay with Visa payment partners",
+      "By clicking Know More you will be redirected to a third-party app. Verify the app before proceeding to",
+      "MERCHANT_EIGHT.",
+    ].join("\n");
+    expect(parse(lf.replace(/\n/g, "\r\n"), "icici")).toEqual(parse(lf, "icici"));
+  });
+
   test("a truncated lowercase dash tail is not a payee", () => {
     const parsed = parse(
       "Greetings from SBI ! Your AC XXXXX579711 Debited INR 118.00 on 13/02/26 -dUPLICATE STATE. Avl Bal INR 1,30,951.61.-SBI",

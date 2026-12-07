@@ -471,7 +471,12 @@ function istWallClock(value: string): Date | null {
 }
 
 export function parseAlert(alert: AlertText): ParsedAlert {
-  const text = `${alert.subject ?? ""}\n${alert.body}`.trim();
+  // Mail arrives with CRLF from a Windows client or SMTP, and LF from a
+  // Linux/CI checkout. Patterns below treat `\n` as a phrase terminator, so a
+  // leftover `\r` silently changes what they can match: the same message then
+  // parsed one way on the owner's machine and another way in CI. Normalise
+  // once, so the parse depends on the words and never on the line endings.
+  const text = `${alert.subject ?? ""}\n${alert.body}`.replace(/\r\n?/g, "\n").trim();
   const sender = senderTemplate(alert.from);
   // A scheduled or pre-debit notice is a promise, not a payment.
   const scheduled = isScheduledAlert(text);

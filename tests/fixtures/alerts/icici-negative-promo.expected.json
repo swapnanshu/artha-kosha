@@ -5,7 +5,7 @@
   "expected": {
     "amountPaise": null,
     "direction": "debit",
-    "merchantRaw": "MERCHANT_EIGHT",
+    "merchantRaw": null,
     "last4": null,
     "paymentMode": "credit_card",
     "referenceId": null,
