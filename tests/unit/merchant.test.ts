@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { cleanMerchant, parseAlert } from "../../src/lib/ingest/parse";
-import { merchantRuleKey, merchantTokens, normalizeMerchant } from "../../src/lib/merchant";
+import {
+  merchantQuality,
+  merchantRuleKey,
+  merchantTokens,
+  normalizeMerchant,
+  pickBetterMerchant,
+} from "../../src/lib/merchant";
 
 describe("normalizeMerchant", () => {
   test("lowercases and collapses punctuation, keeping digits", () => {
@@ -51,6 +57,41 @@ describe("parseAlert merchant", () => {
       receivedAt: new Date("2026-12-03T10:40:00Z"),
     });
     expect(parsed.merchantRaw).toBe("Zomato Limited");
+  });
+});
+
+describe("merchantQuality", () => {
+  test("a full name scores above a cut one", () => {
+    expect(merchantQuality("YES MADAM")).toBeGreaterThan(merchantQuality("WWW YESM"));
+    // A web gateway in front of a cut name says nothing about the shop.
+    expect(merchantQuality("WWW YESM")).toBe(0);
+  });
+
+  test("spacing is information", () => {
+    expect(merchantQuality("YES MADAM")).toBeGreaterThan(merchantQuality("YESMADAM"));
+  });
+
+  test("no name scores zero", () => {
+    expect(merchantQuality(null)).toBe(0);
+    expect(merchantQuality("www")).toBe(0);
+  });
+});
+
+describe("pickBetterMerchant", () => {
+  test("the clearer name wins", () => {
+    expect(pickBetterMerchant("WWW YESM", "YES MADAM")).toBe("YES MADAM");
+  });
+
+  test("a later, worse spelling never downgrades", () => {
+    expect(pickBetterMerchant("YES MADAM", "WWWYESM")).toBe("YES MADAM");
+  });
+
+  test("a missing name is filled", () => {
+    expect(pickBetterMerchant(null, "YES MADAM")).toBe("YES MADAM");
+  });
+
+  test("an equal spelling keeps the stored name", () => {
+    expect(pickBetterMerchant("SWIGGY", "swiggy")).toBe("SWIGGY");
   });
 });
 

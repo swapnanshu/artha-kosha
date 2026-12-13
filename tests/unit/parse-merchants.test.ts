@@ -22,7 +22,8 @@ describe("merchant extraction", () => {
     );
     expect(parsed.parseStatus).toBe("parsed");
     expect(parsed.amountPaise).toBe(34300);
-    expect(parsed.merchantRaw).toBe("GROFERSC");
+    // The glued digits came off, and the cut "C" of "GROFERS…" with them.
+    expect(parsed.merchantRaw).toBe("GROFERS");
   });
 
   test("ICICI names the payee after the date, not only after 'at'", () => {

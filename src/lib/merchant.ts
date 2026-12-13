@@ -56,6 +56,57 @@ export function merchantTokens(raw: string | null): string[] {
   return [...seen];
 }
 
+/**
+ * How much a merchant name tells the owner. One payment can reach the ledger
+ * twice: an SMS names a cut-down "WWWYESM" and the next day's mail names
+ * "YES MADAM". Both are one shop, so the fuller spelling wins.
+ *
+ * The score only compares two spellings of the same payment, never two shops.
+ * Spacing is information ("YES MADAM" beats "YESMADAM"), and a `WWW` prefix is
+ * the web gateway in front of a name the bank cut short, so it earns nothing.
+ */
+export function merchantQuality(raw: string | null): number {
+  const normalised = normalizeMerchant(raw);
+  if (!normalised) return 0;
+
+  const tokens = normalised.split(" ").filter((token) => !NOISE.has(token));
+  if (tokens.length === 0) return 0;
+
+  let score = 0;
+  for (const token of tokens) {
+    // A digit run is a reference or an order number, not the shop's name.
+    if (/^\d+$/.test(token)) {
+      score -= 6;
+      continue;
+    }
+    score += Math.min(token.length, 10);
+    // One-letter crumbs are the wreckage of a cut name.
+    if (token.length < 3) score -= 2;
+  }
+  score += (tokens.length - 1) * 5;
+  if (/\bwww\b/.test(normalised)) score -= 4;
+  return score;
+}
+
+/** A second source must be this much clearer before it replaces a stored name. */
+export const MERCHANT_UPGRADE_MARGIN = 3;
+
+/**
+ * True when `incoming` names the shop more fully than `current`. Equal or
+ * merely different spellings keep the stored name, so a source that arrives
+ * later can never make a good name worse.
+ */
+export function isBetterMerchant(current: string | null, incoming: string | null): boolean {
+  if (!incoming) return false;
+  if (!current) return true;
+  return merchantQuality(incoming) >= merchantQuality(current) + MERCHANT_UPGRADE_MARGIN;
+}
+
+/** The best name the sources offer, with the stored name as the default. */
+export function pickBetterMerchant(current: string | null, incoming: string | null): string | null {
+  return isBetterMerchant(current, incoming) ? incoming : current;
+}
+
 /** A Firestore-safe document id for a merchant rule. */
 export function merchantRuleKey(normalised: string): string {
   return normalised.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120);

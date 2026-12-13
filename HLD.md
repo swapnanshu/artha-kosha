@@ -325,7 +325,9 @@ Two mechanisms:
 - **Document-id mutex.** A deterministic `dedupeKeys` document per (amount, direction, IST day index, first merchant token, last4). Twelve keys are written per row (±1 day × token/null × last4/null) so unknown values still collide. Both the lookup and the write happen inside one transaction.
 - **Hard reference match.** A shared UTR/RRN identifies the payment even across channels, amounts and days (index `referenceId + direction`).
 
-On a match the parser **merges instead of duplicating**: fills gaps (account, last4, reference, merchant, tokens), appends `alertIds`, increments `alertCount`, adopts the other channel's category if the first had none, and moves the month counters by the delta. The merged row takes over the freed dedupe keys. A wrong merge is reversible: `/ledger/[id]` shows each contributing alert with a **"Not a duplicate"** button → `unmergeAlert()` detaches that alert into its own row and rewrites counters atomically.
+A second channel may name the payee differently because the SMS is cut to a fixed width: `WWWYESM` on the phone is the mail's `YES MADAM`. Such a name only matches when it is the other name with its tail or spaces missing (`merchantsCompatible`) and both rows fall on the same IST day, so a repeated amount on another day stays its own row. `fix-merchant-spacing` applies the same rule to existing rows.
+
+On a match the parser **merges instead of duplicating**: fills gaps (account, last4, reference, merchant, tokens), appends `alertIds`, increments `alertCount`, adopts the other channel's category if the first had none, and moves the month counters by the delta. The merchant name is the clearest of the two (`pickBetterMerchant`), but only when both names are the same shop cut differently and the row was not named by the owner; a later source can never make a good name worse. The merged row takes over the freed dedupe keys. A wrong merge is reversible: `/ledger/[id]` shows each contributing alert with a **"Not a duplicate"** button → `unmergeAlert()` detaches that alert into its own row and rewrites counters atomically.
 
 ### 9.5 Account resolution
 

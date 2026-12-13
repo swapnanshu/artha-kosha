@@ -1,4 +1,5 @@
 import type { Direction, ParseStatus, PaymentMode } from "@/lib/types";
+import { spaceGluedMerchant } from "@/lib/word-break";
 
 /**
  * Bank SMS and email alerts are the only source of truth for an ingested row.
@@ -132,6 +133,10 @@ const PROMO_MARKERS: RegExp[] = [
   /\bfor illustration purposes?\b/i,
   /\b(?:shop|buy|book)\s+now\b/i,
   /\bfollow us\b/i,
+  // An invitation to enrol reads like a spend: "Apply & link your Kotak UPI
+  // Rupay Credit Card to UPI & get 3 pts per Rs.100 spent".
+  /\bapply\s*(?:&|and)\s*link\b/i,
+  /\bget\s+\d+\s*pts?\b/i,
   /\b(?:deliverylabel|campaignname)\b/i,
 ];
 
@@ -142,7 +147,7 @@ const PROMO_MARKERS: RegExp[] = [
  * that names its account.
  */
 const ACCOUNT_MENTION =
-  /\b(?:a\/c|account|acct)\b|\b(?:credit|debit)?\s*card\b[^.\n]{0,30}\d{2,}|\bending\s+(?:with|in)?\s*\d{2,}|\b(?:x{2,}|\*{2,})\s*\d{2,}/i;
+  /\b(?:a\/c|account|acct)\b|\b(?:credit|debit)?\s*card\b[^.\n]{0,30}\b\d{4}\b|\bending\s+(?:with|in)?\s*\d{2,}|\b(?:x{2,}|\*{2,})\s*\d{2,}/i;
 
 function isPromotional(text: string): boolean {
   let hits = 0;
@@ -254,7 +259,10 @@ function detectLast4(text: string): string | null {
 
 const MERCHANT_PATTERNS: RegExp[] = [
   // UPI/IMPS/P2M/<ref>/MERCHANT style tokens used by several bank templates.
-  /\b(?:upi|imps|neft|p2m|p2a)\/[^/\s]*\/[^/\s]*\/([A-Za-z0-9 .&_-]{3,40})/i,
+  // The payee is the last segment and starts with a letter: an SBI reversal
+  // reads "UPI/REVERSAL/612986825539/0905 of Rs 826.00", where the tail is the
+  // reference and the amount, not a shop.
+  /\b(?:upi|imps|neft|p2m|p2a)\/[^/\s]*\/[^/\s]*\/([A-Za-z][A-Za-z0-9 .&_-]{2,40})/i,
   // Labelled fields from tabular templates, e.g. SBI's "Terminal Owner Name".
   /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
   // A VPA handle is the most reliable merchant identity when present.
@@ -299,7 +307,7 @@ const TRANSACTION_VERB =
   /\b(?:debited|credited|spent|withdrawn|refund(?:ed)?|reversed|reversal|has\s+(?:a\s+)?(?:debit|credit)|has\s+been\s+(?:debited|credited)|transaction\s+of|payment\s+of)\b/i;
 
 const JUNK_MERCHANT =
-  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|email\s+address|\bthis\s+email\b|automated\s+message|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b/i;
+  /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|email\s+address|\bthis\s+email\b|automated\s+message|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b|\d+\s*pts?\s*per\s*rs|apply\s*(?:&|and)\s*link|^\d+\s+of\s+(?:rs|inr|₹)/i;
 
 /**
  * A candidate that opens with a function word came from prose, not a payee.
@@ -363,6 +371,9 @@ export function cleanMerchant(value: string | null): string | null {
     // "trf to FAMILY PLANNING Refno 670501240709": the reference is not part
     // of the payee, and leaving it in makes the digit guard throw the name away.
     .replace(/\b(?:refno|ref\.?\s*no|rrn|utr|order\s*id)\b.*$/i, "")
+    // SBI prints the counterparty account after the name: "transfer to
+    // SOLARSQUARE ENERGY PRIV Ac x0736". The masked account is not the shop.
+    .replace(/\s+(?:a\/c|ac|account)\s+(?:x|\*){1,4}\d{2,4}\b.*$/i, "")
     .replace(STATUS_PHRASE, "")
     .trim();
   // Repeat: "Zomato Limited successful was" can shed one word at a time.
@@ -387,7 +398,10 @@ export function cleanMerchant(value: string | null): string | null {
   // A long digit run is a phone number, OTP or account id, not a payee.
   if (/\d{5,}/.test(cleaned)) return null;
   if (PROSE_START.test(cleaned) || JUNK_MERCHANT.test(cleaned)) return null;
-  return cleaned;
+  // Some banks send the payee as one run of letters: "URBANCLAPTECHNOLOGIES"
+  // is three words. The split happens here, before the row is written, so the
+  // ledger, the search tokens and a learnt merchant rule all see the same name.
+  return spaceGluedMerchant(cleaned);
 }
 
 function detectMerchant(text: string): string | null {

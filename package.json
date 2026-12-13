@@ -27,6 +27,7 @@
     "repair:merchants": "bun --conditions=react-server scripts/repair-merchant-rows.ts",
     "clean:queue": "bun --conditions=react-server scripts/clean-review-queue.ts",
     "backfill:merchants": "bun --conditions=react-server scripts/backfill-merchants.ts",
+    "fix:merchant-spacing": "bun --conditions=react-server scripts/fix-merchant-spacing.ts",
     "owner-claim": "bun scripts/set-owner-claim.ts"
   },
   "dependencies": {

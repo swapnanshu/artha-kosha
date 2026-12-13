@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { dayIndex, dedupeIdsFor, sameDedupeEvent } from "../../src/lib/dedupe";
+import {
+  dayIndex,
+  dedupeIdsFor,
+  dedupeKeysFor,
+  merchantsCompatible,
+  sameDedupeEvent,
+} from "../../src/lib/dedupe";
 
 const day = new Date("2026-11-10T10:00:00Z");
 
@@ -16,6 +22,13 @@ describe("dedupeIdsFor", () => {
     const b = dedupeIdsFor(100_000, "debit", day, "zomato", null);
     const shared = a.filter((id) => b.includes(id));
     expect(shared.some((id) => id.endsWith("-none-none"))).toBe(true);
+  });
+
+  test("each key carries the day it belongs to", () => {
+    const keys = dedupeKeysFor(100_000, "debit", day, "swiggy order", "1234");
+    expect(keys).toHaveLength(12);
+    const today = keys.filter((key) => key.day === dayIndex(day));
+    expect(today).toHaveLength(4);
   });
 
   test("amount, direction and day all separate the keys", () => {
@@ -53,6 +66,26 @@ describe("sameDedupeEvent", () => {
   test("merchant word overlap decides when both sides name a merchant", () => {
     expect(sameDedupeEvent(existing, { ...existing, merchantNorm: "order swiggy" })).toBe(true);
     expect(sameDedupeEvent(existing, { ...existing, merchantNorm: "zomato" })).toBe(false);
+  });
+});
+
+describe("merchantsCompatible", () => {
+  test("a name the other channel cut short is the same shop", () => {
+    expect(merchantsCompatible("www yesm", "yes madam")).toBe(true);
+    expect(merchantsCompatible("urbanclaptechnologiesi", "urban clap technologies")).toBe(true);
+  });
+
+  test("spaces alone do not make a different shop", () => {
+    expect(merchantsCompatible("yesmadam", "yes madam")).toBe(true);
+  });
+
+  test("two different shops stay apart", () => {
+    expect(merchantsCompatible("tea post", "tea time")).toBe(false);
+    expect(merchantsCompatible("swiggy", "zomato")).toBe(false);
+  });
+
+  test("a missing name never blocks a match", () => {
+    expect(merchantsCompatible(null, "yes madam")).toBe(true);
   });
 });
 

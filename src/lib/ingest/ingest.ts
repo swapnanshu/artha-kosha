@@ -8,13 +8,19 @@ import {
 import { adminDb } from "@/lib/firebase/admin";
 import { collections } from "@/lib/firestore/collections";
 import { applyStats, categoryKindLookup, contributionOf, type CategoryKindLookup } from "@/lib/firestore/stats";
-import { yearMonthInIst } from "@/lib/dates";
-import { merchantRuleKey, merchantTokens, normalizeMerchant } from "@/lib/merchant";
+import { istDayParts, yearMonthInIst } from "@/lib/dates";
+import { merchantRuleKey, merchantTokens, normalizeMerchant, pickBetterMerchant } from "@/lib/merchant";
 import { alertDocId, type Account, type AccountKind, type Category, type Direction, type MerchantRule, type PaymentMode, type RawAlert, type Source, type Txn } from "@/lib/types";
 import { parseAlert, senderTemplate, type ParsedAlert } from "@/lib/ingest/parse";
 import { ignoredSenderKeys, matchRecurringDebit, type RecurringRule } from "@/lib/ingest/recurring";
 import type { IgnoredSender, RecurringDebit } from "@/lib/types";
-import { dedupeIdsFor, sameDedupeEvent, type DedupeDoc } from "@/lib/dedupe";
+import {
+  dayIndex,
+  dedupeKeysFor,
+  merchantsCompatible,
+  sameDedupeEvent,
+  type DedupeDoc,
+} from "@/lib/dedupe";
 
 export const CARD_BILL_CATEGORY = "card-bill";
 export const SELF_TRANSFER_CATEGORY = "self-transfer";
@@ -237,6 +243,13 @@ function sameCandidate(a: RawAlert["candidate"], b: RawAlert["candidate"]): bool
   );
 }
 
+/** Two instants on the same IST calendar day, whatever their exact time. */
+function sameIstDay(a: Date, b: Date): boolean {
+  const left = istDayParts(a);
+  const right = istDayParts(b);
+  return left.year === right.year && left.month === right.month && left.day === right.day;
+}
+
 /**
  * A shared UTR/RRN names the payment itself, so it identifies the row even
  * when the two channels disagree on the amount (a card fee) or arrive a day
@@ -363,7 +376,9 @@ export async function ingestAlert(
     merchantNorm,
   };
 
-  const lookupIds = dedupeIdsFor(parsed.amountPaise!, parsed.direction!, occurredAt, merchantNorm, parsed.last4);
+  const lookupKeys = dedupeKeysFor(parsed.amountPaise!, parsed.direction!, occurredAt, merchantNorm, parsed.last4);
+  const lookupIds = lookupKeys.map((key) => key.id);
+  const eventDay = dayIndex(occurredAt);
 
   const referenceMatch = parsed.referenceId
     ? await findReferenceMatch(parsed.referenceId, parsed.direction!)
@@ -377,12 +392,24 @@ export async function ingestAlert(
     const dedupeDocs = await transaction.getAll(...dedupeRefs);
 
     const softMatches: string[] = [];
-    for (const snapshot of dedupeDocs) {
+    // A row found only because one name is the other cut short needs the same
+    // IST day as proof. It is kept apart so the row check below can apply it.
+    const cutNameMatches = new Set<string>();
+    for (const [index, snapshot] of dedupeDocs.entries()) {
       if (!snapshot.exists) continue;
       const data = snapshot.data() as DedupeDoc | undefined;
-      if (data?.txnId && sameDedupeEvent(data, candidateDoc) && !softMatches.includes(data.txnId)) {
+      if (!data?.txnId || softMatches.includes(data.txnId)) continue;
+      if (sameDedupeEvent(data, candidateDoc)) {
         softMatches.push(data.txnId);
+        continue;
       }
+      // The bank cuts an SMS payee to a fixed width, so "WWWYESM" and the
+      // mail's "YES MADAM" are one payment. Only a key for the event's own day
+      // may offer that, so a repeated amount tomorrow stays separate.
+      if (lookupKeys[index]?.day !== eventDay) continue;
+      if (!merchantsCompatible(data.merchantNorm, candidateDoc.merchantNorm)) continue;
+      softMatches.push(data.txnId);
+      cutNameMatches.add(data.txnId);
     }
 
     // A hard reference match is considered first, then the soft amount/time
@@ -402,6 +429,12 @@ export async function ingestAlert(
       // Two different hard references are two different payments, however
       // close together and whatever the amount says.
       if (row.referenceId && parsed.referenceId && row.referenceId !== parsed.referenceId) continue;
+      // A cut name is stronger evidence than the first pass admits, so it also
+      // has to be the same IST day on both rows: otherwise the same amount on
+      // another day is a second payment that must keep its own row.
+      if (cutNameMatches.has(snapshot.id) && !sameIstDay(row.occurredAt.toDate(), occurredAt)) {
+        continue;
+      }
       matchId = snapshot.id;
       before = row;
       break;
@@ -412,18 +445,35 @@ export async function ingestAlert(
       const matchedRef = collections.txn().doc(mergedInto);
 
       if (before && !before.deletedAt) {
+        // The two channels name one payment, but not equally well: an SMS says
+        // "WWWYESM" where the next day's mail says "YES MADAM". The clearer
+        // name wins only when both names are the same shop cut differently, so
+        // a name from another payee can never take the row over. A name the
+        // owner typed is never replaced.
+        const ownerNamed = before.categorySource === "manual";
+        const sameShop = merchantsCompatible(before.merchantNorm, merchantNorm);
+        const mergedMerchant = ownerNamed
+          ? before.merchantRaw ?? merchantRaw
+          : sameShop
+            ? pickBetterMerchant(before.merchantRaw, merchantRaw)
+            : before.merchantRaw ?? merchantRaw;
+        const merchantUpgraded = mergedMerchant !== before.merchantRaw;
+
         const after: Txn = {
           ...before,
           // Fill gaps from the second channel without overwriting the first.
           accountId: before.accountId ?? account?.id ?? null,
           last4: before.last4 ?? parsed.last4,
           referenceId: before.referenceId ?? parsed.referenceId,
-          merchantRaw: before.merchantRaw ?? merchantRaw,
-          merchantNorm: before.merchantNorm ?? merchantNorm,
+          merchantRaw: mergedMerchant,
+          merchantNorm:
+            merchantUpgraded || !before.merchantNorm
+              ? normalizeMerchant(mergedMerchant)
+              : before.merchantNorm,
           merchantTokens:
-            Array.isArray(before.merchantTokens) && before.merchantTokens.length > 0
-              ? before.merchantTokens
-              : merchantTokens(merchantRaw),
+            merchantUpgraded || !before.merchantTokens?.length
+              ? merchantTokens(mergedMerchant)
+              : before.merchantTokens,
           alertIds: [...(before.alertIds ?? []), alertId],
           alertCount: (before.alertCount ?? 0) + 1,
           updatedAt: serverNow(),
@@ -446,8 +496,16 @@ export async function ingestAlert(
             actor,
             action: "txn.merge",
             txnId: matchId,
-            before: { amountPaise: before.amountPaise, alertCount: before.alertCount ?? 0 },
-            after: { amountPaise: after.amountPaise, alertCount: after.alertCount },
+            before: {
+              amountPaise: before.amountPaise,
+              alertCount: before.alertCount ?? 0,
+              merchantRaw: before.merchantRaw,
+            },
+            after: {
+              amountPaise: after.amountPaise,
+              alertCount: after.alertCount,
+              merchantRaw: after.merchantRaw,
+            },
             at: serverNow(),
           },
         );
