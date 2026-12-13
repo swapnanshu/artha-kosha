@@ -36,7 +36,7 @@ already git-ignored.
 
 | Resource | Spark / Hobby allowance | This app |
 | --- | --- | --- |
-| Firestore reads | 50k/day | a dashboard render is ≈ 15–25 reads; a month recompute is one read per row |
+| Firestore reads | 50k/day | a dashboard render is ≈ 15–25 reads, a /sources render ≈ 40, a dismiss ≈ 1; a month recompute is one read per row |
 | Firestore writes | 20k/day | a sync or edit is a handful; a backup run is the exception |
 | Firestore storage | 1 GiB | under 60 MB including backups |
 | Vercel cron | once a day | `/api/cron/sync` at 02:00 |
@@ -336,11 +336,17 @@ dismisses every pending message from it — 279 Amazon Pay receipts are one
 decision, not 279. Undo it from "Ignored senders" on the same page; new mail
 from a muted sender is stamped `ignored` at ingest and never appears.
 
-Ordering needs no extra index: a plain `orderBy receivedAt desc` uses the
-automatic single-field index, a per-channel list uses the existing
-`sourceId + receivedAt` index, and the pending filter is applied while walking
-the page (about three alerts are read per row shown). The true totals come from
-Firestore count aggregations, not the page length.
+Ordering needs the two `rawAlerts` composite indexes in `firestore.indexes.json`
+(`parseStatus + receivedAt desc`, and `sourceId + parseStatus + receivedAt desc`).
+Deploy them once with `firebase deploy --only firestore:indexes`. With the index
+in place a page reads 21 alerts, so the queue costs the same whether the backlog
+is 20 messages or 8,000. Dismissing a message writes one document and
+revalidates nothing: the row leaves the list in the browser, so clearing 200
+messages costs about 200 reads and not 200 page renders. If the index is missing
+the page still loads, but it walks the collection instead (capped at 200 rows)
+and logs `the rawAlerts review index is not deployed` on every render. Keep that
+warning out of the logs. The true totals come from Firestore count aggregations,
+not the page length.
 
 ## 9. Backups
 

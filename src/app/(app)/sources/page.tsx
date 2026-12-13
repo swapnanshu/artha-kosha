@@ -1,14 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { headers } from "next/headers";
-import { Timestamp } from "firebase-admin/firestore";
+import { FieldPath, Timestamp } from "firebase-admin/firestore";
 import { collections } from "@/lib/firestore/collections";
 import { serverEnv } from "@/lib/env";
-import {
-  dismissAlertAction,
-  disconnectSourceAction,
-  ignoreSenderAction,
-} from "@/app/actions/sources";
+import { disconnectSourceAction } from "@/app/actions/sources";
+import { ReviewQueue, type ReviewChannel, type ReviewItem } from "@/components/review-queue";
 import { SyncNowButton } from "@/components/sync-button";
 import { Button } from "@/components/ui/button";
 import { formatDateInIst, formatDateTimeInIst } from "@/lib/dates";
@@ -30,14 +27,13 @@ const SMS_SOURCE = { id: "sms-phone", label: "Phone SMS" };
 const REVIEW_STATUSES = ["parsed_incomplete", "unparsed"] as const;
 const REVIEW_PAGE = 20;
 /**
- * The status filter is applied in this loop, not in Firestore: `parseStatus in
- * (...)` together with `orderBy receivedAt desc` needs a composite index, while
- * a plain `orderBy receivedAt desc` uses the automatic single-field index and a
- * per-channel list uses the existing `sourceId + receivedAt` index. About one
- * row in three is pending, so 20 rows costs roughly 60 reads here.
+ * Fallback only. When the composite index is missing, Firestore refuses the
+ * filtered query and the queue walks `receivedAt` instead; that walk reads every
+ * row in the range, so it is capped hard here. The indexed query is the path
+ * that must run: it reads 21 rows whatever the size of the backlog.
  */
 const REVIEW_SCAN_CHUNK = 100;
-const REVIEW_SCAN_CAP = 800;
+const REVIEW_SCAN_CAP = 200;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -57,7 +53,37 @@ interface ReviewRow {
 
 interface ReviewPage {
   rows: ReviewRow[];
-  nextCursor: number | null;
+  nextCursor: string | null;
+}
+
+/** `receivedAt` in ms plus the document id: a page boundary no two rows share. */
+interface ReviewCursor {
+  ms: number;
+  id: string;
+}
+
+function parseCursor(raw: string): ReviewCursor | null {
+  const index = raw.indexOf(":");
+  if (index < 1) return null;
+  const ms = Number(raw.slice(0, index));
+  const id = raw.slice(index + 1);
+  if (!Number.isFinite(ms) || ms <= 0 || !id) return null;
+  return { ms, id };
+}
+
+function encodeCursor(row: ReviewRow): string {
+  return `${row.alert.receivedAt.toMillis()}:${row.id}`;
+}
+
+/**
+ * Firestore answers FAILED_PRECONDITION and names the index when a query needs a
+ * composite index that is not deployed. That one case falls back to the walk, so
+ * a stale index set cannot turn the page into a 500.
+ */
+function needsIndex(error: unknown): boolean {
+  const code = (error as { code?: number | string }).code;
+  const message = error instanceof Error ? error.message : "";
+  return (code === 9 || code === "failed-precondition") && /index/i.test(message);
 }
 
 function pendingQuery(sourceId: string) {
@@ -66,20 +92,58 @@ function pendingQuery(sourceId: string) {
   return query;
 }
 
-/** Newest first, walking the collection until the page is full. */
-async function loadReview(sourceId: string, cursorMs: number | null): Promise<ReviewPage> {
+/**
+ * The queue as one indexed query: newest pending alert first, 21 rows read per
+ * page. The status filter runs in Firestore, so a dismiss cannot turn the next
+ * render into a scan of every alert ever received.
+ *
+ * Null when the composite index is missing, so the caller can walk instead.
+ */
+async function loadReviewIndexed(
+  sourceId: string,
+  cursor: ReviewCursor | null,
+): Promise<ReviewPage | null> {
+  let filtered = collections.rawAlerts().where("parseStatus", "in", [...REVIEW_STATUSES]);
+  if (sourceId) filtered = filtered.where("sourceId", "==", sourceId);
+  const ordered = filtered
+    .orderBy("receivedAt", "desc")
+    .orderBy(FieldPath.documentId(), "desc")
+    .limit(REVIEW_PAGE + 1);
+  const paged = cursor ? ordered.startAfter(Timestamp.fromMillis(cursor.ms), cursor.id) : ordered;
+
+  try {
+    const snapshot = await paged.get();
+    const rows: ReviewRow[] = snapshot.docs
+      .slice(0, REVIEW_PAGE)
+      .map((doc) => ({ id: doc.id, alert: doc.data() }));
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      nextCursor: snapshot.docs.length > REVIEW_PAGE && last ? encodeCursor(last) : null,
+    };
+  } catch (error) {
+    if (!needsIndex(error)) throw error;
+    console.warn(
+      "[sources] the rawAlerts review index is not deployed, so the queue is walking the collection. Run: firebase deploy --only firestore:indexes",
+    );
+    return null;
+  }
+}
+
+/** Newest first, walking the collection until the page is full. Bounded. */
+async function scanReview(sourceId: string, cursorMs: number | null): Promise<ReviewPage> {
   const ordered = sourceId
     ? collections.rawAlerts().where("sourceId", "==", sourceId).orderBy("receivedAt", "desc")
     : collections.rawAlerts().orderBy("receivedAt", "desc");
 
   const rows: ReviewRow[] = [];
-  let cursor = cursorMs;
+  let after = cursorMs;
   let scanned = 0;
   let exhausted = false;
 
   while (rows.length < REVIEW_PAGE && scanned < REVIEW_SCAN_CAP) {
     let query = ordered;
-    if (cursor) query = query.startAfter(Timestamp.fromMillis(cursor));
+    if (after) query = query.startAfter(Timestamp.fromMillis(after));
     const snapshot = await query.limit(REVIEW_SCAN_CHUNK).get();
     if (snapshot.empty) {
       exhausted = true;
@@ -89,7 +153,7 @@ async function loadReview(sourceId: string, cursorMs: number | null): Promise<Re
     for (const doc of snapshot.docs) {
       const alert = doc.data();
       scanned += 1;
-      cursor = alert.receivedAt.toMillis();
+      after = alert.receivedAt.toMillis();
       if (!REVIEW_STATUSES.includes(alert.parseStatus as (typeof REVIEW_STATUSES)[number])) continue;
       rows.push({ id: doc.id, alert });
       if (rows.length === REVIEW_PAGE) break;
@@ -102,10 +166,13 @@ async function loadReview(sourceId: string, cursorMs: number | null): Promise<Re
   }
 
   const lastRow = rows[rows.length - 1];
-  return {
-    rows,
-    nextCursor: exhausted ? null : (lastRow?.alert.receivedAt.toMillis() ?? cursor),
-  };
+  return { rows, nextCursor: exhausted || !lastRow ? null : encodeCursor(lastRow) };
+}
+
+async function loadReview(sourceId: string, cursor: ReviewCursor | null): Promise<ReviewPage> {
+  const indexed = await loadReviewIndexed(sourceId, cursor);
+  if (indexed) return indexed;
+  return scanReview(sourceId, cursor?.ms ?? null);
 }
 
 /** A true total, not the length of the page. Null when the count cannot run. */
@@ -119,7 +186,7 @@ async function countPending(sourceId: string): Promise<number | null> {
   }
 }
 
-function reviewHref(source: string, after: number | null): string {
+function reviewHref(source: string, after: string | null): string {
   const query = new URLSearchParams();
   if (source) query.set("source", source);
   if (after) query.set("after", String(after));
@@ -133,12 +200,11 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const error = first(params.error);
   const reviewed = first(params.reviewed) === "1";
   const sourceFilter = first(params.source);
-  const afterParam = Number(first(params.after));
-  const cursorMs = Number.isFinite(afterParam) && afterParam > 0 ? afterParam : null;
+  const cursor = parseCursor(first(params.after));
 
   const [sourcesSnap, review, total, runsSnap, backupsSnap, headerList] = await Promise.all([
     collections.sources().get(),
-    loadReview(sourceFilter, cursorMs),
+    loadReview(sourceFilter, cursor),
     countPending(sourceFilter),
     collections.ingestRuns().orderBy("startedAt", "desc").limit(6).get(),
     collections.backups().orderBy("createdAt", "desc").limit(6).get(),
@@ -159,6 +225,26 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
 
   const sources = new Map<string, Source>(sourcesSnap.docs.map((doc) => [doc.id, doc.data() as Source]));
   const sourceLabel = (id: string): string => sources.get(id)?.label ?? SLOTS.find((slot) => slot.id === id)?.label ?? (id === SMS_SOURCE.id ? SMS_SOURCE.label : id);
+
+  const reviewItems: ReviewItem[] = review.rows.map(({ id, alert }) => ({
+    id,
+    sourceId: alert.sourceId,
+    sourceLabel: sourceLabel(alert.sourceId),
+    receivedLabel: formatDateInIst(alert.receivedAt.toDate()),
+    statusLabel: statusLabel(alert.parseStatus),
+    from: alert.from,
+    subject: alert.subject ?? null,
+    body: alert.body,
+    amountLabel: alert.candidate?.amountPaise
+      ? `${formatPaise(alert.candidate.amountPaise)}${alert.candidate.direction ? ` ${alert.candidate.direction}` : ""}`
+      : null,
+  }));
+  const reviewChannels: ReviewChannel[] = channels.map((channel) => ({
+    id: channel.id,
+    label: channel.label,
+    count: channelCounts.get(channel.id) ?? null,
+    href: reviewHref(channel.id, null),
+  }));
 
   const runs = runsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const backups = backupsSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Backup) }));
@@ -199,109 +285,13 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
       ) : null}
 
       <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">
-              Needs review ({total ?? review.rows.length}
-              {total === null ? "+" : ""})
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Every message the parser could not turn into a ledger row waits here until you decide. Dismiss
-              takes one click; adding it to the ledger only asks for what the message could not tell us.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            {channels.map((channel) => {
-              const count = channelCounts.get(channel.id);
-              const active = sourceFilter === channel.id;
-              return (
-                <Link
-                  key={channel.id || "all"}
-                  href={reviewHref(channel.id, null)}
-                  className={
-                    active
-                      ? "rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
-                      : "rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-muted"
-                  }
-                >
-                  {channel.label}
-                  {typeof count === "number" ? ` · ${count}` : ""}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-
-        {review.rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Nothing waiting. Messages that never parsed are listed here instead of being silently dropped.
-          </p>
-        ) : (
-          <div className="divide-y rounded-[var(--radius)] border bg-card">
-            {review.rows.map(({ id, alert }) => (
-              <div key={id} className="space-y-2 p-3 text-sm">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs text-muted-foreground">
-                      {sourceLabel(alert.sourceId)} · {formatDateInIst(alert.receivedAt.toDate())} ·{" "}
-                      {statusLabel(alert.parseStatus)}
-                      {alert.from ? ` · ${alert.from}` : ""}
-                    </p>
-                    {alert.subject ? (
-                      <p className="mt-1 font-medium break-words">{alert.subject}</p>
-                    ) : null}
-                  </div>
-                  {alert.candidate?.amountPaise ? (
-                    <p className="shrink-0 rounded-md bg-accent px-2 py-1 text-xs font-medium text-primary">
-                      {formatPaise(alert.candidate.amountPaise)}
-                      {alert.candidate.direction ? ` ${alert.candidate.direction}` : ""}
-                    </p>
-                  ) : null}
-                </div>
-
-                <details className="group">
-                  <summary className="cursor-pointer text-xs text-muted-foreground group-open:hidden">
-                    Show message
-                  </summary>
-                  <p className="mt-1 whitespace-pre-line break-words text-xs text-muted-foreground">
-                    {alert.body}
-                  </p>
-                </details>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button asChild size="sm">
-                    <Link href={`/ledger?alert=${encodeURIComponent(id)}`}>Add to ledger</Link>
-                  </Button>
-                  <form action={dismissAlertAction}>
-                    <input type="hidden" name="id" value={id} />
-                    <Button type="submit" variant="outline" size="sm">
-                      Dismiss
-                    </Button>
-                  </form>
-                  <form action={ignoreSenderAction}>
-                    <input type="hidden" name="id" value={id} />
-                    <Button type="submit" variant="ghost" size="sm" className="text-xs text-muted-foreground">
-                      Ignore this sender
-                    </Button>
-                  </form>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>
-            {review.rows.length > 0
-              ? `${review.rows.length} on this page${total !== null ? ` of ${total}` : ""}`
-              : ""}
-          </span>
-          {review.nextCursor ? (
-            <Button asChild variant="outline" size="sm">
-              <Link href={reviewHref(sourceFilter, review.nextCursor)}>Next 20 →</Link>
-            </Button>
-          ) : null}
-        </div>
+        <ReviewQueue
+          total={total}
+          channels={reviewChannels}
+          activeSource={sourceFilter}
+          items={reviewItems}
+          nextHref={review.nextCursor ? reviewHref(sourceFilter, review.nextCursor) : null}
+        />
       </section>
 
       <section className="space-y-3">

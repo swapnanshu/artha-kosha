@@ -56,15 +56,11 @@ export async function disconnectSourceAction(formData: FormData): Promise<void> 
 }
 
 /**
- * Dismiss is one click and one message. The row leaves the queue and the true
- * total drops by one, because the count is a server aggregation and not the
- * length of the page that happened to be loaded.
+ * One message leaves the queue: one point read for the audit trail and one
+ * batch. Never the body: the sender and a short subject are enough to explain
+ * it.
  */
-export async function dismissAlertAction(formData: FormData): Promise<void> {
-  const session = await requireOwner();
-  const id = formData.get("id");
-  if (typeof id !== "string" || id.length === 0) return;
-
+async function dismissAlert(id: string, actor: string): Promise<void> {
   const ref = collections.rawAlerts().doc(id);
   const snapshot = await ref.get();
   const alert = snapshot.exists ? (snapshot.data() as RawAlert) : null;
@@ -75,9 +71,8 @@ export async function dismissAlertAction(formData: FormData): Promise<void> {
     { parseStatus: "ignored", reviewedAt: Timestamp.now() } as unknown as RawAlert,
     { merge: true },
   );
-  // Never the body: the sender and a short subject are enough to explain it.
   auditWrite(batch, {
-    actor: session.email,
+    actor,
     action: "alert.dismiss",
     before: alert ? { parseStatus: alert.parseStatus } : null,
     after: {
@@ -87,9 +82,45 @@ export async function dismissAlertAction(formData: FormData): Promise<void> {
     },
   });
   await batch.commit();
+}
+
+/**
+ * Dismiss from the ledger's review panel. That page has to render again, so the
+ * row and the panel leave together.
+ */
+export async function dismissAlertAction(formData: FormData): Promise<void> {
+  const session = await requireOwner();
+  const id = formData.get("id");
+  if (typeof id !== "string" || id.length === 0) return;
+
+  await dismissAlert(id, session.email);
 
   revalidatePath("/sources");
   revalidatePath("/ledger");
+}
+
+/**
+ * Dismiss from the review queue itself. The row leaves the list in the browser,
+ * so this action revalidates nothing: a full page render per message was what
+ * turned clearing the queue into tens of thousands of reads.
+ */
+export async function dismissQueueAlertAction(
+  id: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const session = await requireOwner();
+  if (typeof id !== "string" || id.length === 0) {
+    return { ok: false, error: "Missing alert id." };
+  }
+
+  try {
+    await dismissAlert(id, session.email);
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not dismiss that message.",
+    };
+  }
 }
 
 /**
@@ -150,6 +181,4 @@ export async function ignoreSenderAction(formData: FormData): Promise<void> {
   });
 
   revalidatePath("/sources");
-  revalidatePath("/ledger");
 }
-
