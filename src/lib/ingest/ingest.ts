@@ -12,7 +12,7 @@ import { yearMonthInIst } from "@/lib/dates";
 import { merchantRuleKey, merchantTokens, normalizeMerchant } from "@/lib/merchant";
 import { alertDocId, type Account, type AccountKind, type Category, type Direction, type MerchantRule, type PaymentMode, type RawAlert, type Source, type Txn } from "@/lib/types";
 import { parseAlert, senderTemplate, type ParsedAlert } from "@/lib/ingest/parse";
-import { matchRecurringDebit, senderKey, type RecurringRule } from "@/lib/ingest/recurring";
+import { ignoredSenderKeys, matchRecurringDebit, type RecurringRule } from "@/lib/ingest/recurring";
 import type { IgnoredSender, RecurringDebit } from "@/lib/types";
 import { dedupeIdsFor, sameDedupeEvent, type DedupeDoc } from "@/lib/dedupe";
 
@@ -283,7 +283,7 @@ export async function ingestAlert(
     receivedAt: input.receivedAt,
   });
 
-  const ignoredSender = ctx.ignoredSenders.has(senderKey(input.from) ?? "");
+  const ignoredSender = ignoredSenderKeys(input.from).some((key) => ctx.ignoredSenders.has(key));
 
   const rawAlert: RawAlert = {
     sourceId: input.sourceId,

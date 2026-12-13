@@ -33,6 +33,19 @@ export function senderKey(from: string | null): string | null {
   return value.slice(0, 120);
 }
 
+/**
+ * The keys a sender is looked up under. The exact mailbox always, and a
+ * `local@*` key when the owner muted a mailbox name at every domain: offers@
+ * mail arrives from a new shop each week, so one key must cover them all.
+ */
+export function ignoredSenderKeys(from: string | null): string[] {
+  const key = senderKey(from);
+  if (!key) return [];
+  const at = key.lastIndexOf("@");
+  if (at < 1) return [key];
+  return [key, `${key.slice(0, at)}@*`];
+}
+
 /** The IST calendar day of an instant, never the server's local day. */
 export function istDayOfMonth(date: Date): number {
   return new Date(date.getTime() + 5.5 * 60 * 60 * 1000).getUTCDate();
