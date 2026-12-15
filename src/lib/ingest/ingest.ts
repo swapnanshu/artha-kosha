@@ -117,6 +117,10 @@ export function resolveAccount(parsed: AccountHint, from: string | null, ctx: In
       const byKind = matches.find((account) => kindFitsMode(account.kind, parsed.paymentMode));
       return byKind ?? matches[0] ?? null;
     }
+    // The alert names a card/account we do not track. Guessing another account
+    // at the same bank would file the spend under the wrong card (an Axis
+    // savings debit landing on the Axis credit card), so leave it unassigned.
+    return null;
   }
 
   if (institution) {
@@ -454,7 +458,12 @@ export async function ingestAlert(
         // name wins only when both names are the same shop cut differently, so
         // a name from another payee can never take the row over. A name the
         // owner typed is never replaced.
-        const ownerNamed = before.categorySource === "manual";
+        // Only a name the owner typed is protected. categorySource turns
+        // manual on a category-only edit too, so an alert-backed row stays
+        // open to a clearer name from another source.
+        const ownerNamed =
+          before.merchantManual === true ||
+          ((before.alertIds?.length ?? 0) === 0 && before.categorySource === "manual");
         const sameShop = merchantsCompatible(before.merchantNorm, merchantNorm);
         const mergedMerchant = ownerNamed
           ? before.merchantRaw ?? merchantRaw
@@ -543,6 +552,7 @@ export async function ingestAlert(
       merchantRaw,
       merchantNorm,
       merchantTokens: merchantTokens(merchantRaw),
+      merchantManual: false,
       paymentMode: parsed.paymentMode,
       last4: parsed.last4,
       referenceId: parsed.referenceId,

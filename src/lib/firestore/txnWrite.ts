@@ -84,6 +84,7 @@ function buildTxn(input: TxnInput, kind: CategoryKind): Txn {
     merchantRaw: input.merchantRaw,
     merchantNorm: normalizeMerchant(input.merchantRaw),
     merchantTokens: merchantTokens(input.merchantRaw),
+    merchantManual: true,
     paymentMode: input.paymentMode,
     last4: input.last4,
     referenceId: input.referenceId,
@@ -210,6 +211,11 @@ export async function updateTxn(
       merchantRaw: patch.merchantRaw,
       merchantNorm: normalizeMerchant(patch.merchantRaw),
       merchantTokens: merchantTokens(patch.merchantRaw),
+      // Only a change to the name marks it as the owner's spelling.
+      merchantManual:
+        (patch.merchantRaw ?? null) !== (before.merchantRaw ?? null)
+          ? true
+          : before.merchantManual,
       last4: patch.last4,
       referenceId: patch.referenceId,
       notes: patch.notes,

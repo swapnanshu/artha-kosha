@@ -58,6 +58,8 @@ export interface Txn {
   merchantRaw: string | null;
   merchantNorm: string | null;
   merchantTokens: string[];
+  /** True when the owner typed the name; missing means a bank alert named it. */
+  merchantManual?: boolean;
   paymentMode: PaymentMode;
   last4: string | null;
   referenceId: string | null;

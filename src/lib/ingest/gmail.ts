@@ -31,7 +31,14 @@ const SENDER_FILTER = [
   // the same domain's statements and offers out of the review queue.
   "alerts@hdfcbank.bank.in",
   "icicibank.com",
+  // ICICI sends card transaction, payment-received and standing-instruction
+  // alerts from the two newer `.bank.in` addresses, which the old domain list
+  // never queried.
+  "credit_cards@icici.bank.in",
+  "cards@icici.bank.in",
   "axisbank.com",
+  // Axis card and account alerts moved to `alerts@axis.bank.in`.
+  "alerts@axis.bank.in",
   // RBL and SBI also alert from their newer `*.bank.in` domains, not just the
   // legacy `rblbank.com` / `sbi.co.in`: a refund or NEFT credited there is a
   // real ledger row, and the old list dropped it silently.
@@ -41,6 +48,9 @@ const SENDER_FILTER = [
   "kotak.com",
   "kotak.bank.in",
   "aubank.in",
+  // AU's card alerts also come from the shorter `au.bank.in` domain.
+  "creditcardsalert@au.bank.in",
+  "creditcardsalerts@au.bank.in",
   "sbi.co.in",
   "sbi.bank.in",
   "onlinesbi.com",
@@ -187,19 +197,32 @@ function decodeBase64Url(data: string): string {
   return Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
 }
 
-function stripHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&#8377;/g, "₹")
+/**
+ * Bank mail is table layout: hundreds of blank lines would push the payee
+ * and card number past the parser's window, so keep only real lines. The
+ * plain-text alternative of the same mail carries the same padding.
+ */
+function compactText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
     .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n+/g, "\n")
     .trim();
+}
+
+function stripHtml(html: string): string {
+  return compactText(
+    html
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&#8377;/g, "₹"),
+  );
 }
 
 function collectBodies(part: GmailPart | undefined, out: { text: string[]; html: string[] }): void {
@@ -220,7 +243,7 @@ function header(part: GmailPart | undefined, name: string): string | null {
 function messageText(message: GmailMessage): string {
   const bodies = { text: [] as string[], html: [] as string[] };
   collectBodies(message.payload, bodies);
-  if (bodies.text.length > 0) return bodies.text.join("\n").slice(0, 8000);
+  if (bodies.text.length > 0) return compactText(bodies.text.join("\n")).slice(0, 8000);
   if (bodies.html.length > 0) return stripHtml(bodies.html.join("\n")).slice(0, 8000);
   return "";
 }

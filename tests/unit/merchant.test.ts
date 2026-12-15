@@ -93,6 +93,11 @@ describe("pickBetterMerchant", () => {
   test("an equal spelling keeps the stored name", () => {
     expect(pickBetterMerchant("SWIGGY", "swiggy")).toBe("SWIGGY");
   });
+
+  test("the shop's current name replaces the bank's old name", () => {
+    expect(pickBetterMerchant("GROFERS", "BLINKIT")).toBe("BLINKIT");
+    expect(pickBetterMerchant("BLINKIT", "GROFERS")).toBe("BLINKIT");
+  });
 });
 
 describe("merchantRuleKey", () => {

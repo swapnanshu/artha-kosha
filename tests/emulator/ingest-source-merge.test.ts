@@ -2,6 +2,7 @@ import "./env";
 
 import { beforeEach, describe, expect, test } from "bun:test";
 import { collections } from "@/lib/firestore/collections";
+import { Timestamp } from "firebase-admin/firestore";
 import { ingestAlert, loadIngestContext } from "@/lib/ingest/ingest";
 import { resetAndSeed } from "./harness";
 
@@ -134,5 +135,75 @@ describe("one payment from two sources", () => {
 
     const rows = await collections.txn().get();
     expect(rows.size).toBe(1);
+  });
+
+  test("a category edit does not block the mail's current shop name", async () => {
+    const smsBody =
+      "Rs.149 spent on HDFC Bank Card x2911 at GROFERSC4747829 on 2026-12-15:12:49:31." +
+      "Not U? To Block & Reissue Call 18002586161/SMS BLOCK CC 2911 to 7308080808";
+    const mailBody =
+      "Dear Customer, Greetings from HDFC Bank. We would like to inform you that Rs. 149.00 " +
+      "has been debited from your HDFC Bank Credit Card ending 2911 towards BLINKIT on 15 Dec, " +
+      "2026 at 12:49:32 . (This is a system-generated email.Please do not reply)";
+    const first = await ingest("sms", "blinkit-sms-2", smsBody, "JD-HDFCBK-S", "2026-12-15T07:19:38.000Z");
+    expect(first.outcome).toBe("created");
+    // The owner picked a category; the merchant name still came from the bank.
+    await collections.txn().doc(first.txnId!).update({ categorySource: "manual" });
+
+    const second = await ingest(
+      "gmail",
+      "blinkit-mail-2",
+      mailBody,
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>",
+      "2026-12-15T07:19:43.000Z",
+    );
+    expect(second.outcome).toBe("merged");
+    const row = (await collections.txn().doc(first.txnId!).get()).data();
+    expect(row?.merchantRaw).toBe("BLINKIT");
+  });
+
+  test("a name the owner typed is never replaced", async () => {
+    const first = await sms("yesm-4");
+    expect(first.outcome).toBe("created");
+    await collections.txn().doc(first.txnId!).update({ merchantManual: true });
+
+    const second = await mail("yesm-mail-4");
+    expect(second.outcome).toBe("merged");
+    const row = (await collections.txn().doc(first.txnId!).get()).data();
+    expect(row?.merchantRaw).toBe("WWW YESM");
+  });
+});
+
+describe("account resolution", () => {
+  test("an unknown last4 is not filed under another account at the same bank", async () => {
+    const now = Timestamp.now();
+    await collections.accounts().doc("hdfc-savings").set({
+      name: "HDFC Savings",
+      kind: "bank",
+      institution: "HDFC Bank",
+      last4: "4321",
+      creditLimitPaise: null,
+      statementDay: null,
+      paymentDays: null,
+      isActive: true,
+      openingBalancePaise: null,
+      openingBalanceAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const body =
+      "Dear Customer, Rs.100.00 has been debited from your HDFC Bank Credit Card ending 9999 " +
+      "towards TEST SHOP on 13 Dec, 2026. (This is a system-generated email.Please do not reply)";
+    const result = await ingest(
+      "gmail",
+      "unknown-card-1",
+      body,
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.com>",
+      "2026-12-14T02:00:00.000Z",
+    );
+    expect(result.outcome).toBe("created");
+    const row = (await collections.txn().doc(result.txnId!).get()).data();
+    expect(row?.last4).toBe("9999");
+    expect(row?.accountId).toBeNull();
   });
 });

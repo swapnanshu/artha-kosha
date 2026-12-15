@@ -1,3 +1,4 @@
+import { MERCHANT_ALIASES } from "@/lib/merchant";
 import type { Direction } from "@/lib/types";
 
 /**
@@ -91,15 +92,6 @@ const FINGERPRINT_NOISE = new Set([
   "the",
   "and",
 ]);
-
-/**
- * One shop that the two channels name differently. Grofers renamed itself
- * Blinkit, and HDFC's card SMS still prints the old name while its mail prints
- * the new one; without this the same payment would open a second row.
- */
-const MERCHANT_ALIASES: Record<string, string> = {
-  grofers: "blinkit",
-};
 
 /** The name with its spaces and gateway words removed: "www yesm" -> "yesm". */
 export function merchantFingerprint(merchantNorm: string | null): string {

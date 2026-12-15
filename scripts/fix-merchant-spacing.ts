@@ -117,7 +117,13 @@ async function main() {
     // clearest name any of its alerts gives. The same rules as a live merge
     // apply: a name is only replaced by a clearly better one.
     let upgraded = false;
-    if (row.categorySource !== "manual") {
+    // A name the owner typed is never replaced. categorySource is manual after
+    // a category-only edit too, so an alert-backed row still gets the clearer
+    // name its other source gives.
+    const ownerNamed =
+      row.merchantManual === true ||
+      ((row.alertIds?.length ?? 0) === 0 && row.categorySource === "manual");
+    if (!ownerNamed) {
       for (const id of row.alertIds ?? []) {
         const alert = alertsById.get(id);
         if (!alert) continue;

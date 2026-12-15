@@ -92,7 +92,7 @@ export function isScheduledAlert(text: string): boolean {
 }
 
 const DEBIT_WORDS =
-  /\b(debited|debit|spent|withdrawn|withdrawal|purchase|paid|sent|transferred to|dr)\b/gi;
+  /\b(?:debited|debit|spent|withdrawn|withdrawal|purchase|paid|sent|transferred to|dr|used\s+for\s+a\s+transaction|successfully\s+processed\s+your\s+payment)\b/gi;
 const CREDIT_WORDS =
   /\b(credited|credit|received|refund|refunded|cashback|reversed|reversal|deposited|cr)\b/gi;
 
@@ -118,7 +118,11 @@ const FD_SWEEP = /\b(auto\s*sweep|multi\s*option\s*dep(?:osit)?)\b/i;
  * correspondence about a past row, never a new movement.
  */
 const CORRESPONDENCE =
-  /\b(?:acknowledge\s+receipt\s+of\s+your\s+e-?mail|writing\s+with\s+reference\s+to\s+your\s+(?:concern|query|complaint)|reference\s+to\s+your\s+(?:e-?mail|concern|query|complaint)\s+regarding|escalate\s+your\s+(?:concern|complaint|grievance)|nodal\s+officer|non-resolution\s+of\s+your\s+(?:complaint|concern|grievance))\b/i;
+  /\b(?:acknowledge\s+receipt\s+of\s+your\s+e-?mail|writing\s+with\s+reference\s+to\s+your\s+(?:concern|query|complaint)|reference\s+to\s+your\s+(?:e-?mail|concern|query|complaint)\s+regarding|escalate\s+your\s+(?:concern|complaint|grievance)|nodal\s+officer|non-resolution\s+of\s+your\s+(?:complaint|concern|grievance)|your\s+query\s+(?:reference|ref)\b)\b/i;
+
+/** A declined attempt moves no money, and a tokenisation notice moves none either. */
+const DECLINED = /\b(?:transaction|txn|payment)\b[^.\n]{0,160}\bdeclined\b/i;
+const TOKEN_NOTICE = /\btokenis(?:ation|ed|ing)\b/i;
 
 /**
  * Promotional mail quotes rupee figures ("save up to ₹3,000", "bonus offers of
@@ -160,7 +164,12 @@ function isPromotional(text: string): boolean {
 
 /** Mail that can never be a transaction, whatever amount it quotes. */
 export function isNonTransactionalNoise(text: string): boolean {
-  return CORRESPONDENCE.test(text) || (isPromotional(text) && !ACCOUNT_MENTION.test(text));
+  return (
+    CORRESPONDENCE.test(text) ||
+    DECLINED.test(text) ||
+    TOKEN_NOTICE.test(text) ||
+    (isPromotional(text) && !ACCOUNT_MENTION.test(text))
+  );
 }
 
 /** A deposit sweep the ledger should record as a transfer. */
@@ -173,6 +182,11 @@ function detectDirection(text: string): Direction | null {
   // Money swept out of the savings account into the owner's own deposit.
   if (isDepositSweep(text)) return "debit";
 
+  // AU words a card refund as "INR 80.00 spent on your AU Bank Credit Card
+  // XX7774 is credited back to your Card": the spend verb recalls the original
+  // charge, while "credited back" is the movement that happened.
+  if (/\bcredited\s+back\b/i.test(text)) return "credit";
+
   // "Payment of Rs 15,000 received on your credit card" is money coming back
   // to the owner's card account, not a purchase, even if "payment" reads as a
   // debit word.
@@ -183,7 +197,10 @@ function detectDirection(text: string): Direction | null {
     );
   if (billReceived && !/\b(debited|spent|withdrawn)\b/i.test(text)) return "credit";
 
-  const cleaned = text.replace(/credit\s*card/gi, "card");
+  const cleaned = text
+    .replace(/credit\s*cards?/gi, "card")
+    // "Available Credit Limit: INR 5,95,865" is the card's headroom, not a credit.
+    .replace(/\b(?:available\s+|total\s+)?credit\s+limits?\b/gi, " limit ");
   const debits = (cleaned.match(DEBIT_WORDS) ?? []).length;
   const credits = (cleaned.match(CREDIT_WORDS) ?? []).length;
   if (debits === 0 && credits === 0) return null;
@@ -245,6 +262,8 @@ export function detectAmountPaise(text: string): number | null {
 const LAST4_PATTERNS: RegExp[] = [
   // Cards print the mask as "XX8812", "x7449" or just "ending 8812".
   /\bending(?:\s+(?:with|in))?\.?\s*[:#]?\s*(?:x{1,2}|\*+)?\s*(\d{4})\b/i,
+  // A fully masked card prints "XXXX XXXX 1011"; the last group is the card.
+  /\b(?:x{2,}|\*{2,})(?:\s+(?:x{2,}|\*{2,}))?\s*(\d{4})\b/i,
   /\b(?:a\/c|account|card|ac)\s*(?:no\.?|number)?\s*[:#]?\s*(?:xx|x{1,4}|\*+)?(\d{4})\b/i,
   /\b(?:xx|\*{2,})(\d{4})\b/i,
 ];
@@ -263,6 +282,9 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // reads "UPI/REVERSAL/612986825539/0905 of Rs 826.00", where the tail is the
   // reference and the amount, not a shop.
   /\b(?:upi|imps|neft|p2m|p2a)\/[^/\s]*\/[^/\s]*\/([A-Za-z][A-Za-z0-9 .&_-]{2,40})/i,
+  // Axis card mail labels the shop, then prints the card on the same line:
+  // "Merchant Name: Flipkart In Axis Bank Credit Card No. XX6798".
+  /\bmerchant\s+name\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:in\s+)?axis\b|\s+(?:bank|credit|card)\b|[.,;\n]|$)/i,
   // Labelled fields from tabular templates, e.g. SBI's "Terminal Owner Name".
   /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
   // A VPA handle is the most reliable merchant identity when present.
@@ -367,6 +389,8 @@ export function cleanMerchant(value: string | null): string | null {
   let cleaned = value
     .replace(/\s+/g, " ")
     .replace(/^[-:.\s]+|[-:.,;\s]+$/g, "")
+    // Axis prints "null*" in front of a card payee whose prefix it lost.
+    .replace(/^null\*+\s*/i, "")
     .replace(/\b(?:on|via|ref|dt|dated)\b.*$/i, "")
     // "trf to FAMILY PLANNING Refno 670501240709": the reference is not part
     // of the payee, and leaving it in makes the digit guard throw the name away.

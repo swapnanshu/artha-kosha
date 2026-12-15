@@ -102,9 +102,26 @@ export function isBetterMerchant(current: string | null, incoming: string | null
   return merchantQuality(incoming) >= merchantQuality(current) + MERCHANT_UPGRADE_MARGIN;
 }
 
+/**
+ * One shop that the two channels name differently. Grofers renamed itself
+ * Blinkit, and HDFC's card SMS still prints the old name while its mail prints
+ * the new one. The key is the old name; the value is the current name.
+ */
+export const MERCHANT_ALIASES: Record<string, string> = {
+  grofers: "blinkit",
+};
+
 /** The best name the sources offer, with the stored name as the default. */
 export function pickBetterMerchant(current: string | null, incoming: string | null): string | null {
-  return isBetterMerchant(current, incoming) ? incoming : current;
+  if (isBetterMerchant(current, incoming)) return incoming;
+  if (current && incoming) {
+    // A bank's old name for a shop that has since renamed itself yields to the
+    // current name even when both names are about equally informative.
+    const cur = normalizeMerchant(current);
+    const inc = normalizeMerchant(incoming);
+    if (cur && inc && MERCHANT_ALIASES[cur] === inc) return incoming;
+  }
+  return current;
 }
 
 /** A Firestore-safe document id for a merchant rule. */
