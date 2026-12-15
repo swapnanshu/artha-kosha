@@ -84,6 +84,10 @@ describe("merchantsCompatible", () => {
     expect(merchantsCompatible("swiggy", "zomato")).toBe(false);
   });
 
+  test("HDFC's two names for Blinkit are the same shop", () => {
+    expect(merchantsCompatible("grofers", "blinkit")).toBe(true);
+  });
+
   test("a missing name never blocks a match", () => {
     expect(merchantsCompatible(null, "yes madam")).toBe(true);
   });

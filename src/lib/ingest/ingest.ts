@@ -392,30 +392,32 @@ export async function ingestAlert(
     const dedupeDocs = await transaction.getAll(...dedupeRefs);
 
     const softMatches: string[] = [];
-    // A row found only because one name is the other cut short needs the same
-    // IST day as proof. It is kept apart so the row check below can apply it.
+    // A key on the event's own day that points to another row is a candidate
+    // even when its stored name does not match: a dedupe row keeps the name it
+    // was written with, and a name corrected since then (or the bank's two
+    // names for one shop) is checked against the live row below.
     const cutNameMatches = new Set<string>();
     for (const [index, snapshot] of dedupeDocs.entries()) {
       if (!snapshot.exists) continue;
       const data = snapshot.data() as DedupeDoc | undefined;
-      if (!data?.txnId || softMatches.includes(data.txnId)) continue;
+      if (!data?.txnId) continue;
       if (sameDedupeEvent(data, candidateDoc)) {
-        softMatches.push(data.txnId);
+        if (!softMatches.includes(data.txnId)) softMatches.push(data.txnId);
         continue;
       }
       // The bank cuts an SMS payee to a fixed width, so "WWWYESM" and the
       // mail's "YES MADAM" are one payment. Only a key for the event's own day
       // may offer that, so a repeated amount tomorrow stays separate.
       if (lookupKeys[index]?.day !== eventDay) continue;
-      if (!merchantsCompatible(data.merchantNorm, candidateDoc.merchantNorm)) continue;
-      softMatches.push(data.txnId);
       cutNameMatches.add(data.txnId);
     }
 
     // A hard reference match is considered first, then the soft amount/time
     // candidates, and every candidate is re-read inside the transaction so a
     // decision is never based on a stale row.
-    const candidateIds = [...new Set(referenceMatch ? [referenceMatch, ...softMatches] : softMatches)];
+    const candidateIds = [
+      ...new Set([...(referenceMatch ? [referenceMatch] : []), ...softMatches, ...cutNameMatches]),
+    ];
     const matchedSnaps =
       candidateIds.length > 0
         ? await transaction.getAll(...candidateIds.map((id) => collections.txn().doc(id)))
@@ -430,10 +432,12 @@ export async function ingestAlert(
       // close together and whatever the amount says.
       if (row.referenceId && parsed.referenceId && row.referenceId !== parsed.referenceId) continue;
       // A cut name is stronger evidence than the first pass admits, so it also
-      // has to be the same IST day on both rows: otherwise the same amount on
-      // another day is a second payment that must keep its own row.
-      if (cutNameMatches.has(snapshot.id) && !sameIstDay(row.occurredAt.toDate(), occurredAt)) {
-        continue;
+      // has to be the same IST day on both rows and the same shop as the row's
+      // current name: otherwise the same amount on another day, or for another
+      // payee, is a second payment that must keep its own row.
+      if (!softMatches.includes(snapshot.id) && cutNameMatches.has(snapshot.id)) {
+        if (!sameIstDay(row.occurredAt.toDate(), occurredAt)) continue;
+        if (!merchantsCompatible(row.merchantNorm, candidateDoc.merchantNorm)) continue;
       }
       matchId = snapshot.id;
       before = row;

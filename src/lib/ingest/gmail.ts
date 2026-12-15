@@ -25,6 +25,11 @@ const BACKFILL_PAGE = 100;
 const SENDER_FILTER = [
   "hdfcbank.com",
   "hdfcbank.net",
+  // HDFC InstaAlerts moved its Credit Card payment and refund mail to
+  // `alerts@hdfcbank.bank.in`. The old domains no longer carry them, so a card
+  // spend was missing whenever the phone had no SMS. The exact address keeps
+  // the same domain's statements and offers out of the review queue.
+  "alerts@hdfcbank.bank.in",
   "icicibank.com",
   "axisbank.com",
   // RBL and SBI also alert from their newer `*.bank.in` domains, not just the

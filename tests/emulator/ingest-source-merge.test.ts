@@ -90,4 +90,49 @@ describe("one payment from two sources", () => {
     expect(rows.size).toBe(1);
     expect(rows.docs[0]?.data().merchantRaw).toBe("YES MADAM");
   });
+
+  test("a mail still finds a row whose stored dedupe name is the old glued one", async () => {
+    const first = await sms("yesm-3");
+    expect(first.outcome).toBe("created");
+
+    // A row ingested before the name was split keeps "wwwyesm" in its dedupe
+    // documents even after the row itself reads "WWW YESM".
+    const keys = await collections.dedupeKeys().get();
+    for (const doc of keys.docs) {
+      if (doc.data().txnId === first.txnId) await doc.ref.update({ merchantNorm: "wwwyesm" });
+    }
+
+    const second = await mail("yesm-mail-3");
+    expect(second.outcome).toBe("merged");
+    expect(second.txnId).toBe(first.txnId);
+
+    const row = (await collections.txn().doc(first.txnId!).get()).data();
+    expect(row?.merchantRaw).toBe("YES MADAM");
+  });
+
+  test("HDFC's SMS name and mail name for one Blinkit payment merge", async () => {
+    const smsBody =
+      "Rs.149 spent on HDFC Bank Card x2911 at GROFERSC4747829 on 2026-12-15:12:49:31." +
+      "Not U? To Block & Reissue Call 18002586161/SMS BLOCK CC 2911 to 7308080808";
+    const mailBody =
+      "Dear Customer, Greetings from HDFC Bank. We would like to inform you that Rs. 149.00 " +
+      "has been debited from your HDFC Bank Credit Card ending 2911 towards BLINKIT on 15 Dec, " +
+      "2026 at 12:49:32 . (This is a system-generated email.Please do not reply)";
+
+    const first = await ingest("sms", "blinkit-sms-1", smsBody, "JD-HDFCBK-S", "2026-12-15T07:19:38.000Z");
+    expect(first.outcome).toBe("created");
+
+    const second = await ingest(
+      "gmail",
+      "blinkit-mail-1",
+      mailBody,
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>",
+      "2026-12-15T07:19:43.000Z",
+    );
+    expect(second.outcome).toBe("merged");
+    expect(second.txnId).toBe(first.txnId);
+
+    const rows = await collections.txn().get();
+    expect(rows.size).toBe(1);
+  });
 });

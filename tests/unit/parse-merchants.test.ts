@@ -122,6 +122,43 @@ describe("merchant extraction", () => {
     expect(parse(lf.replace(/\n/g, "\r\n"), "icici")).toEqual(parse(lf, "icici"));
   });
 
+  test("HDFC's card mail parses although its footer says system-generated email", () => {
+    const body = [
+      "Dear Customer,",
+      "Greetings from HDFC Bank.",
+      "We would like to inform you that Rs. 8095.00 has been debited from your HDFC Bank Credit Card ending 2911 towards YESMADAM on 13 Dec, 2026 at 15:42:57 .",
+      "To check your available balance, outstanding amount, or view recent transactions, you may use:",
+      "Mycards: https://mycards.hdfc.bank.in",
+      "What You Can Do: Report Unauthorised Transaction Submit the Online Dispute Form: Click Here Email us at: cc.disputes@hdfc.bank.in",
+      "(This is a system-generated email.Please do not reply)",
+      "© HDFC Bank",
+    ].join("\r\n");
+    const parsed = parse(
+      body,
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>",
+      "A payment was made using your Credit Card",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(809500);
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.merchantRaw).toBe("YES MADAM");
+    expect(parsed.last4).toBe("2911");
+  });
+
+  test("a shop named The … keeps its name and does not fall back to prose", () => {
+    const body =
+      "Dear Customer, Greetings from HDFC Bank. We would like to inform you that Rs. 6538.00 has been debited from your HDFC Bank Credit Card ending 2911 towards THE CHENNAI SHOPPING M on 31 Oct, 2026 at 19:40:48 . To check your available balance, you may use Mycards: https://mycards.hdfc.bank.in (This is a system-generated email.Please do not reply)";
+    const parsed = parse(
+      body,
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>",
+      "A payment was made using your Credit Card",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(653800);
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.merchantRaw).toBe("THE CHENNAI SHOPPING M");
+  });
+
   test("a truncated lowercase dash tail is not a payee", () => {
     const parsed = parse(
       "Greetings from SBI ! Your AC XXXXX579711 Debited INR 118.00 on 13/02/26 -dUPLICATE STATE. Avl Bal INR 1,30,951.61.-SBI",

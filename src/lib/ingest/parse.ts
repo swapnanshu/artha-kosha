@@ -118,7 +118,7 @@ const FD_SWEEP = /\b(auto\s*sweep|multi\s*option\s*dep(?:osit)?)\b/i;
  * correspondence about a past row, never a new movement.
  */
 const CORRESPONDENCE =
-  /\b(?:system-generated\s+(?:response|email|e-mail)|acknowledge\s+receipt\s+of\s+your\s+e-?mail|writing\s+with\s+reference\s+to\s+your\s+(?:concern|query|complaint)|reference\s+to\s+your\s+(?:e-?mail|concern|query|complaint)\s+regarding|escalate\s+your\s+(?:concern|complaint|grievance)|nodal\s+officer|non-resolution\s+of\s+your\s+(?:complaint|concern|grievance))\b/i;
+  /\b(?:acknowledge\s+receipt\s+of\s+your\s+e-?mail|writing\s+with\s+reference\s+to\s+your\s+(?:concern|query|complaint)|reference\s+to\s+your\s+(?:e-?mail|concern|query|complaint)\s+regarding|escalate\s+your\s+(?:concern|complaint|grievance)|nodal\s+officer|non-resolution\s+of\s+your\s+(?:complaint|concern|grievance))\b/i;
 
 /**
  * Promotional mail quotes rupee figures ("save up to ₹3,000", "bonus offers of
@@ -316,7 +316,7 @@ const JUNK_MERCHANT =
  * plain `\b` there threw the shop away.
  */
 const PROSE_START =
-  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary)(?=[\s,;.:]|$)/i;
+  /^(?:the|their|this|that|these|and|all|some|any|no|not|be|is|are|was|were|will|would|can|could|should|may|might|must|it|its|if|for|to|at|in|on|of|or|as|by|from|with|view|receive|exercise|report|click|please|your|you|we|our|us|contact|download|update|ensure|know|get|see|read|track|manage|activate|apply|verify|pay|make|continue|check|avail|join|explore|discover|shop|buy|order|book|register|subscribe|call|visit|write|send|reply|qualify|location|raise|login|log|access|study|incorrect|open|beneficiary|inform)(?=[\s,;.:]|$)/i;
 
 export const MERCHANT_STOP = new Set([
   "rs",
@@ -397,7 +397,14 @@ export function cleanMerchant(value: string | null): string | null {
   if (/^[\d\s()+./-]{3,}$/.test(cleaned)) return null;
   // A long digit run is a phone number, OTP or account id, not a payee.
   if (/\d{5,}/.test(cleaned)) return null;
-  if (PROSE_START.test(cleaned) || JUNK_MERCHANT.test(cleaned)) return null;
+  // A shop may open with a capitalised "The" ("THE CHENNAI SHOPPING M"); the
+  // word is prose only when it opens a filler phrase like "the payment of".
+  const theShop =
+    /^[Tt][Hh][Ee]\s+[A-Z]/.test(cleaned) &&
+    !/^the\s+(?:payment|transaction|amount|card|account|bank|merchant|beneficiary|customer|available|total|following|above|said)\b/i.test(
+      cleaned,
+    );
+  if ((PROSE_START.test(cleaned) && !theShop) || JUNK_MERCHANT.test(cleaned)) return null;
   // Some banks send the payee as one run of letters: "URBANCLAPTECHNOLOGIES"
   // is three words. The split happens here, before the row is written, so the
   // ledger, the search tokens and a learnt merchant rule all see the same name.
