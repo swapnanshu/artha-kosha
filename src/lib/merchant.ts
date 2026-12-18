@@ -124,6 +124,21 @@ export function pickBetterMerchant(current: string | null, incoming: string | nu
   return current;
 }
 
+/**
+ * Replace a bank's old name for a shop with the current one, even when only
+ * one source names the payment. HDFC's card SMS still says GROFERS while the
+ * shop is Blinkit, so a lone SMS row must not keep the old name.
+ */
+export function applyMerchantAlias(raw: string | null): string | null {
+  if (!raw) return raw;
+  const normalised = normalizeMerchant(raw);
+  const target = normalised ? MERCHANT_ALIASES[normalised] : undefined;
+  if (!target) return raw;
+  if (raw === raw.toUpperCase()) return target.toUpperCase();
+  if (/^[A-Z]/.test(raw)) return target.charAt(0).toUpperCase() + target.slice(1);
+  return target;
+}
+
 /** A Firestore-safe document id for a merchant rule. */
 export function merchantRuleKey(normalised: string): string {
   return normalised.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120);

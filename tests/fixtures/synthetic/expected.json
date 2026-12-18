@@ -137,7 +137,7 @@
   "rbl-card-failure-merchant-label": {
     "amountPaise": 120000,
     "direction": "debit",
-    "merchantRaw": null,
+    "merchantRaw": "PVR CINEMAS",
     "last4": "3344",
     "paymentMode": "credit_card",
     "referenceId": null,

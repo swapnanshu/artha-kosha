@@ -9,7 +9,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { collections } from "@/lib/firestore/collections";
 import { applyStats, categoryKindLookup, contributionOf, type CategoryKindLookup } from "@/lib/firestore/stats";
 import { istDayParts, yearMonthInIst } from "@/lib/dates";
-import { merchantRuleKey, merchantTokens, normalizeMerchant, pickBetterMerchant } from "@/lib/merchant";
+import { applyMerchantAlias, merchantRuleKey, merchantTokens, normalizeMerchant, pickBetterMerchant } from "@/lib/merchant";
 import { alertDocId, type Account, type AccountKind, type Category, type Direction, type MerchantRule, type PaymentMode, type RawAlert, type Source, type Txn } from "@/lib/types";
 import { parseAlert, senderTemplate, type ParsedAlert } from "@/lib/ingest/parse";
 import { ignoredSenderKeys, matchRecurringDebit, type RecurringRule } from "@/lib/ingest/recurring";
@@ -362,7 +362,7 @@ export async function ingestAlert(
     occurredAt,
     ctx.recurring,
   );
-  const merchantRaw = recurring?.label ?? parsed.merchantRaw;
+  const merchantRaw = applyMerchantAlias(recurring?.label ?? parsed.merchantRaw);
   const account = recurring
     ? (ctx.accounts.find((entry) => entry.id === recurring.accountId) ??
       resolveAccount(parsed, input.from, ctx))

@@ -12,8 +12,8 @@
     "occurredAt": null,
     "isCardBillPayment": false,
     "isSelfTransfer": false,
-    "parseStatus": "parsed",
-    "confidence": 0.9,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
     "templateId": "indusind",
     "templateVersion": 1
   }

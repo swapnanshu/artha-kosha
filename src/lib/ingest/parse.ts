@@ -46,7 +46,7 @@ const SENDERS: Array<{ id: string; pattern: RegExp; institution: string | null }
   { id: "phonepe", pattern: /phonepe/i, institution: null },
   { id: "cred", pattern: /cred\.club|credclub|cred /i, institution: null },
   { id: "samsung", pattern: /samsung/i, institution: null },
-  { id: "amazonpay", pattern: /amazonpay|amazon pay/i, institution: null },
+  { id: "amazonpay", pattern: /amazonpay|amazon pay/i, institution: "Amazon" },
   { id: "idfc", pattern: /idfc/i, institution: "IDFC" },
   { id: "yes", pattern: /yesbank|yes bank/i, institution: "Yes" },
   { id: "amex", pattern: /americanexpress|amex/i, institution: "Amex" },
@@ -101,7 +101,7 @@ const PROMO =
   /\b(offer|discount|cashback offer|apply now|click here|limited period|win |congratulations)\b/i;
 
 const CARD_BILL =
-  /\b(credit card bill|cc bill|card bill|bill payment|payment received|payment successful|thank you for your payment)\b/i;
+  /\b(?:credit card bill|cc bill|card bill|bill payment|payment received|payment successful|thank you for your payment)\b|(?:credit\s*card|card\s*bill)[^.\n]{0,60}payment(?:\s+was)?\s+successful|payment\s+of\s+(?:rs\.?|inr|₹)\s*[\d.,]+\s+was\s+credited\s+to\s+your\s+card/i;
 const SELF_TRANSFER =
   /\b(self transfer|own account|own a\/c|between your accounts|to your own|transfer to self)\b/i;
 
@@ -125,6 +125,18 @@ const DECLINED = /\b(?:transaction|txn|payment)\b[^.\n]{0,160}\bdeclined\b/i;
 const TOKEN_NOTICE = /\btokenis(?:ation|ed|ing)\b/i;
 
 /**
+ * An outgoing NEFT mail that confirms the beneficiary's bank credited the money
+ * is the same payment as the debit alert: recording it as a credit would show
+ * the owner's own account receiving the amount it just sent.
+ */
+const BENEFICIARY_CREDIT =
+  /\btransaction\s+originated\s+by\s+you\s+has\s+been\s+credited\s+to\s+beneficiary\b|\bcredited\s+to\s+beneficiary\b/i;
+
+/** A failed or newly registered mandate moves no money; only a real debit does. */
+const MANDATE_NOTICE =
+  /\brecurring\s+debit\s+failure\b|\bauto\s*pay\s+request\b[^.\n]{0,120}\bcould\s+not\s+be\s+processed\b|\be-?mandate\s+registration\s+success\b|\bauto\s*pay\s+facility\s+has\s+been\s+successfully\s+activated\b/i;
+
+/**
  * Promotional mail quotes rupee figures ("save up to ₹3,000", "bonus offers of
  * ₹250") and spend verbs ("every ₹200 spent"), so one keyword proves nothing.
  * Several markers together are conclusive: a real alert carries none of them.
@@ -141,6 +153,11 @@ const PROMO_MARKERS: RegExp[] = [
   // Rupay Credit Card to UPI & get 3 pts per Rs.100 spent".
   /\bapply\s*(?:&|and)\s*link\b/i,
   /\bget\s+\d+\s*pts?\b/i,
+  // "earn 3 reward points on every INR100 spent" sells a card or an upgrade.
+  /\bearn\b[^.\n]{0,50}\breward\s+points?\b/i,
+  /\bscan\s*\.?\s*pay\s*\.?\s*win\b/i,
+  /\bupgrade\s+your\b[^.\n]{0,40}\bcredit\s*card\b/i,
+  /\breward\s+point\s+feature\b/i,
   /\b(?:deliverylabel|campaignname)\b/i,
 ];
 
@@ -168,6 +185,8 @@ export function isNonTransactionalNoise(text: string): boolean {
     CORRESPONDENCE.test(text) ||
     DECLINED.test(text) ||
     TOKEN_NOTICE.test(text) ||
+    BENEFICIARY_CREDIT.test(text) ||
+    MANDATE_NOTICE.test(text) ||
     (isPromotional(text) && !ACCOUNT_MENTION.test(text))
   );
 }
@@ -192,10 +211,28 @@ function detectDirection(text: string): Direction | null {
   // debit word.
   const billReceived =
     /credit\s*card|card bill/i.test(text) &&
-    /(?:payment[^.]{0,60}received|thank you for your payment|payment successful|bill paid)/i.test(
+    /(?:payment[^.]{0,60}received|thank you for your payment|payment(?:\s+was)?\s+successful|bill paid)/i.test(
       text,
     );
   if (billReceived && !/\b(debited|spent|withdrawn)\b/i.test(text)) return "credit";
+
+  // "The transaction on your IndusInd Bank Credit Card ending 1854 for INR
+  // 1,930.00 ... at Le Travenues Technolog is Approved": an approved card
+  // transaction is a spend, even though the mail never says "debited".
+  if (
+    /\bcredit\s*card\b/i.test(text) &&
+    /\btransaction\b[^\n]{0,160}\bat\b[^\n]{0,160}\bis\s+approved\b/i.test(text) &&
+    !/\b(?:refund|reversal|cashback)\b/i.test(text)
+  ) {
+    return "debit";
+  }
+
+  // AU's "E-mandate Processed on AU Credit Card 7774. POLICYBAZAAR" is a real
+  // card debit; a due or pre-debit notice never says "Processed".
+  if (/\be-?mandate\s+(?:was\s+)?processed\b/i.test(text)) return "debit";
+
+  // Money added to the owner's own wallet is a credit to that wallet.
+  if (/\badded\s+to\s+your\b[^.\n]{0,40}\bwallet\b/i.test(text)) return "credit";
 
   const cleaned = text
     .replace(/credit\s*cards?/gi, "card")
@@ -229,7 +266,8 @@ const VPA =
   /\b[a-z0-9][a-z0-9._-]{2,30}@(?:ok(?:hdfcbank|icici|axis|sbi)?|ybl|paytm|axl|ibl|apl|upi|sbi|hdfcbank|icicibank|axisbank|yesbank|kotak|indusind|airtel)(?![a-z0-9.])/i;
 
 const AMOUNT_PATTERNS: RegExp[] = [
-  /(?:₹|rs\.?|inr)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/i,
+  // AU prints the rupee mark with a dot: "INR.2328.50 E-mandate Processed".
+  /(?:₹|rs\.?|inr\.?)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/i,
   /\b(?:debited|credited|spent|paid|received|withdrawn)(?:\s+(?:by|for|with))?\s+(?:rs\.?\s*|inr\s*)?([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/i,
   // Label-first templates, e.g. SBI's flattened table: "Amount (INR) 7550.00".
   /\bamount\s*(?:\(\s*(?:inr|₹)\s*\)|(?:inr|₹))?\s*[:#]?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/i,
@@ -262,6 +300,8 @@ export function detectAmountPaise(text: string): number | null {
 const LAST4_PATTERNS: RegExp[] = [
   // Cards print the mask as "XX8812", "x7449" or just "ending 8812".
   /\bending(?:\s+(?:with|in))?\.?\s*[:#]?\s*(?:x{1,2}|\*+)?\s*(\d{4})\b/i,
+  // CRED prints the mask with bullets: "Kotak Mahindra Bank •••• 7449".
+  /•{2,}\s*(\d{4})\b/,
   // A fully masked card prints "XXXX XXXX 1011"; the last group is the card.
   /\b(?:x{2,}|\*{2,})(?:\s+(?:x{2,}|\*{2,}))?\s*(\d{4})\b/i,
   /\b(?:a\/c|account|card|ac)\s*(?:no\.?|number)?\s*[:#]?\s*(?:xx|x{1,4}|\*+)?(\d{4})\b/i,
@@ -277,6 +317,9 @@ function detectLast4(text: string): string | null {
 }
 
 const MERCHANT_PATTERNS: RegExp[] = [
+  // AU's e-mandate debit names the payee after the card: "E-mandate Processed
+  // on AU Credit Card 7774. POLICYBAZAAR Ref. ID: ...".
+  /\be-?mandate\s+(?:was\s+)?processed\s+on\b[^.\n]*?\bcard\s+\d{4}\.?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,40}?)(?=\s+ref\b|[.,;\n]|$)/i,
   // UPI/IMPS/P2M/<ref>/MERCHANT style tokens used by several bank templates.
   // The payee is the last segment and starts with a letter: an SBI reversal
   // reads "UPI/REVERSAL/612986825539/0905 of Rs 826.00", where the tail is the
@@ -285,6 +328,8 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // Axis card mail labels the shop, then prints the card on the same line:
   // "Merchant Name: Flipkart In Axis Bank Credit Card No. XX6798".
   /\bmerchant\s+name\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:in\s+)?axis\b|\s+(?:bank|credit|card)\b|[.,;\n]|$)/i,
+  // HDFC's reversal mail: "From Merchant: SWIGGY FOOD Date Time: ...".
+  /\bmerchant\s*[:#]\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|date|time|was|is)\b|[.,;\n]|$)/i,
   // Labelled fields from tabular templates, e.g. SBI's "Terminal Owner Name".
   /\b(?:terminal owner name|merchant name|payee name|payee|terminal)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=\s+(?:terminal|date|transaction|amount|last|channel|city|location|if not|you may)\b|[.,;\n]|$)/i,
   // A VPA handle is the most reliable merchant identity when present.
@@ -302,7 +347,7 @@ const MERCHANT_PATTERNS: RegExp[] = [
   // Bare "merchant" is prose ("merchant credit refund of INR 1330"); only the
   // labelled form and real prepositional phrases name a payee. `*` is part of
   // the payee on card alerts ("at PAY*BLINKIT", "from PAY*ZOMATO").
-  /\b(?:at|towards|paid to|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been|was|is|were|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
+  /\b(?:at|towards|paid to|paid on|sent to|to merchant|merchant name)\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,48}?)(?=\s+(?:on|via|using|from|ref|for|dt\.?|dated|successful|success|has been|was|is|were|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
   // `refno`/`rrn`/`utr` close a transfer's description: "trf to FAMILY
   // PLANNING Refno 670501240709" names the payee, not the reference.
   /\bto\s+([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{1,40}?)(?=\s+(?:on|via|using|ref|refno|rrn|utr|from|for|was|is|were|has been|approved|completed|processed|declined|failed|pending|initiated|confirmed)\b|[.,;\n]|$)/i,
@@ -312,7 +357,7 @@ const MERCHANT_PATTERNS: RegExp[] = [
   /\binfo\s*:\s*([A-Za-z0-9][A-Za-z0-9&.'_\-* ]{2,48}?)(?=[.,;\n]|\s+(?:the\s+available|available|avl|total)\b|$)/i,
   // SBI's NEFT mail names the counterparty in a labelled field, never after a
   // preposition: "Sent by: MUNDRA SOLAR PV LIMITED Sender Bank IFSC: ...".
-  /\bsent by\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()_\- ]{2,60}?)(?=\s+(?:sender|beneficiary|ifsc|date|utr|amount)\b|[.,;\n]|$)/i,
+  /\bsent by\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()_\- /]{2,60}?)(?=\s+(?:sender|beneficiary|ifsc|date|utr|amount)\b|[.,;\n]|$)/i,
   /\bbeneficiary name\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()_\- ]{2,60}?)(?=\s+(?:beneficiary|sender|ifsc|date|utr|amount|a\/c)\b|[.,;\n]|$)/i,
   // A fee debit closes with a dash label: "Debited INR 59.00 on 04/09/26 -ACH
   // CHARGES". A lowercase tail ("-dUPLICATE STATE") is a truncated fragment,
@@ -326,7 +371,7 @@ const MERCHANT_PATTERNS: RegExp[] = [
  * transaction reference, so it must stay out of the ledger.
  */
 const TRANSACTION_VERB =
-  /\b(?:debited|credited|spent|withdrawn|refund(?:ed)?|reversed|reversal|has\s+(?:a\s+)?(?:debit|credit)|has\s+been\s+(?:debited|credited)|transaction\s+of|payment\s+of)\b/i;
+  /\b(?:debited|credited|spent|withdrawn|refund(?:ed)?|reversed|reversal|has\s+(?:a\s+)?(?:debit|credit)|has\s+been\s+(?:debited|credited|processed)|transaction\s+of|payment\s+of|payment\s+received|payment\s+was\s+successful|was\s+paid)\b/i;
 
 const JUNK_MERCHANT =
   /html\s*format|click\s*here|unsubscribe|terms\s*(?:and|&)\s*conditions|privacy\s*policy|discretion|warranty|password|kyc|additional\s+cost|toll\s*free|auto\s*generated|do\s+not\s+reply|customer\s*care|contact\s+us|report\s+fraud|available\s+credit|capping|https?:|www\.|@[a-z0-9-]+\.|email\s+address|\bthis\s+email\b|automated\s+message|raise\s+(?:a\s+)?dispute|\bdispute\b|beneficiary\s+bank|open\s+the\s+attachment|mobile\s+banking|\bupi\s+card\b|\d+\s*pts?\s*per\s*rs|apply\s*(?:&|and)\s*link|^\d+\s+of\s+(?:rs|inr|₹)/i;
@@ -521,8 +566,23 @@ export function parseAlert(alert: AlertText): ParsedAlert {
   // leftover `\r` silently changes what they can match: the same message then
   // parsed one way on the owner's machine and another way in CI. Normalise
   // once, so the parse depends on the words and never on the line endings.
-  const text = `${alert.subject ?? ""}\n${alert.body}`.replace(/\r\n?/g, "\n").trim();
+  // Collapse table-layout padding once here too: mail stored before the fetch
+  // compactor still carries runs of spaces that push a payee or card number
+  // out of the window around the amount.
+  const text = `${alert.subject ?? ""}\n${alert.body}`
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n+/g, "\n")
+    .trim();
   const sender = senderTemplate(alert.from);
+  // CRED sends editorial mail that quotes rupee amounts and spend words. Only
+  // its bill-payment confirmation is a real movement.
+  const credPromo =
+    sender.id === "cred" &&
+    !/payment\s+details|payment\s+was\s+successful|bill\s+payment\s+was\s+successful|paid\s+to\s+your\s+[^.\n]{0,40}\bcard\b|payment\s+of\s+(?:rs\.?|inr|₹)/i.test(
+      text,
+    );
   // A scheduled or pre-debit notice is a promise, not a payment.
   const scheduled = isScheduledAlert(text);
 
@@ -534,6 +594,11 @@ export function parseAlert(alert: AlertText): ParsedAlert {
   const focus = amount ? text.slice(Math.max(0, amount.index - 260), amount.index + 320) : text;
 
   const direction = detectDirection(text);
+  const approvedSpend =
+    /\bcredit\s*card\b/i.test(text) &&
+    /\btransaction\b[^\n]{0,160}\bat\b[^\n]{0,160}\bis\s+approved\b/i.test(text) &&
+    !/\b(?:refund|reversal|cashback)\b/i.test(text);
+  const mandateSpend = /\be-?mandate\s+(?:was\s+)?processed\b/i.test(text);
   const isCardBill = CARD_BILL.test(text) && Boolean(direction);
   const isSelfTransfer = SELF_TRANSFER.test(text) || isDepositSweep(text);
   const paymentMode = detectMode(text, isCardBill);
@@ -550,7 +615,12 @@ export function parseAlert(alert: AlertText): ParsedAlert {
   // A card number alone is not money moving: "Credit Limit: ₹1,12,000 on your
   // card ending 6419" and "Min. Cumulative Spend: Rs.5,000" both name a card.
   // Only a reference or a verb that says what happened can anchor a row.
-  const anchor = Boolean(referenceId) || TRANSACTION_VERB.test(focus) || isDepositSweep(text);
+  const anchor =
+    Boolean(referenceId) ||
+    TRANSACTION_VERB.test(focus) ||
+    isDepositSweep(text) ||
+    approvedSpend ||
+    mandateSpend;
   const transactional = amountPaise !== null && direction !== null && anchor;
 
   // Money-shaped prose without an account, a reference or a transaction verb is
@@ -562,7 +632,7 @@ export function parseAlert(alert: AlertText): ParsedAlert {
   // "has a debit by NACH of Rs 56,259.00".
   let parseStatus: ParseStatus = scheduled
     ? "ignored"
-    : isNonTransactionalNoise(text)
+    : isNonTransactionalNoise(text) || credPromo
       ? "ignored"
       : transactional
         ? "parsed"

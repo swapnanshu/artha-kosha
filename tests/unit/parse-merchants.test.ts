@@ -305,6 +305,163 @@ describe("other banks' card mail formats", () => {
   });
 });
 
+describe("more bank and wallet formats", () => {
+  test("an IndusInd approved card transaction is a debit with its payee and card", () => {
+    const parsed = parse(
+      "The transaction on your IndusInd Bank Credit Card ending 1854 for INR 1,930.00 on 03-02-2026 10:30:59 pm at Le Travenues Technolog is Approved. Available Limit: INR 498,070.97. In case you have not authorized this transaction, you can block your Credit Card.",
+      '"transactionalert@indusind.com" <transactionalert@indusind.com>',
+      "Transaction Alert - IndusInd Bank Credit Card",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(193000);
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.merchantRaw).toBe("Le Travenues Technolog");
+    expect(parsed.last4).toBe("1854");
+  });
+
+  test("an IndusInd AutoPay failure or e-mandate registration is not a payment", () => {
+    const failed = parse(
+      "Recurring Debit Failure Dear Customer,Your AutoPay request of INR 7550.00 for nil could not be processed due to unsuccessful validation of your IndusInd Bank Credit Card 1854.",
+      "IndusInd_Bank <Indusind_Bank@indusind.com>",
+      "Recurring Debit Failure",
+    );
+    expect(failed.parseStatus).toBe("ignored");
+    const registered = parse(
+      "e-Mandate Registration Success Dear Customer,AutoPay facility has been successfully activated on your IndusInd Bank Credit Card 1854 for INR 7550.00, from nil. An initial amount of INR 589.00 has been debited from your Card account.",
+      "IndusInd_Bank <Indusind_Bank@indusind.com>",
+      "e-Mandate Registration Success",
+    );
+    expect(registered.parseStatus).toBe("ignored");
+  });
+
+  test("a completed AutoPay debit is still a payment", () => {
+    const parsed = parse(
+      "Recurring Debit Success Dear Customer,AutoPay of INR 7550.00 for nil has been processed on your IndusInd Bank Credit Card 1854.",
+      "IndusInd_Bank <Indusind_Bank@indusind.com>",
+      "Recurring Debit Success",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.last4).toBe("1854");
+  });
+
+  test("AU's processed e-mandate is a card debit with its payee", () => {
+    const parsed = parse(
+      "INR.2328.50 E-mandate Processed on AU Credit Card 7774. POLICYBAZAAR Ref. ID: YhT7JvknHn 18/12/2026 See invoice https://s.au.bank.in/AUBANK/BB33KHEo8 T&C - AU Bank",
+      "VA-AUBANK-S",
+      "",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(232850);
+    expect(parsed.direction).toBe("debit");
+    expect(parsed.merchantRaw).toBe("POLICYBAZAAR");
+    expect(parsed.last4).toBe("7774");
+    expect(parsed.paymentMode).toBe("credit_card");
+  });
+
+  test("RBL's card payment receipt is a card-bill credit", () => {
+    const parsed = parse(
+      "Payment received Hi SWAPNANSHU, Following are your payment details: Amount: INR 4,122.00 Date: Nov 28, 2025 Card No.: (XXXX78) Thank you for using RBL Bank Credit Card.",
+      "RBL Bank <RBLAlerts@rbl.bank.in>",
+      "",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.amountPaise).toBe(412200);
+    expect(parsed.direction).toBe("credit");
+    expect(parsed.isCardBillPayment).toBe(true);
+  });
+
+  test("an AU card payment credited to the card is a card-bill credit", () => {
+    const parsed = parse(
+      "AU Small Finance Bank Dear Swapnanshu, Namaskar! Payment of Rs.64,891.04 was credited to your Card xx7774 on 31/08/2026.",
+      "AU Bank Credit Card Alerts <creditcards.alerts@aubank.in>",
+      "",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.direction).toBe("credit");
+    expect(parsed.isCardBillPayment).toBe(true);
+    expect(parsed.last4).toBe("7774");
+  });
+
+  test("an NEFT mail that confirms the beneficiary's credit is not a second row", () => {
+    const parsed = parse(
+      "Dear Customer, Thank you for banking with State Bank of India. The NEFT transaction originated by you has been credited to Beneficiary at Beneficiary Bank and the details are given below UTR No.: SBIN326031218152 Date: 31/01/2026 Credited to Beneficiary Name: SOLARSQUARE ENERGY PRIVATE LIMITED Beneficiary A/c No.: XX0736 Bank IFSC: UTIB0000004 Amount Credited: INR 2,36,740.00 On (Date): 31/01/2026",
+      '"neftinfo.itps" <neftinfo.itps@alerts.sbi.bank.in>',
+      "",
+    );
+    expect(parsed.parseStatus).toBe("ignored");
+  });
+
+  test("a reversal mail names the shop after 'From Merchant:'", () => {
+    const parsed = parse(
+      " Dear Customer, Greetings from HDFC Bank! A transaction reversal of Rs. 189.00 has been initiated to your HDFC Bank Credit Card ending 2911 From Merchant: SWIGGY FOOD Date Time: 14 Nov, 2026 at 16:14:02 Please allow up to 48 hours for the reversal to reflect in your card statement.",
+      "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>",
+      "A refund was processed to your Credit Card from the merchant",
+    );
+    expect(parsed.parseStatus).toBe("parsed");
+    expect(parsed.direction).toBe("credit");
+    expect(parsed.merchantRaw).toBe("SWIGGY FOOD");
+    expect(parsed.last4).toBe("2911");
+  });
+
+  test("CRED's editorial mail is ignored while its payment confirmation is a card-bill credit", () => {
+    const editorial = parse(
+      "the fine print | most credit card reward points in India expire. you spent a year earning 12,000 reward points. worth ₹12,000. T&C apply. unsubscribe",
+      "CRED <protect@cred.club>",
+      "how long do your reward points live? | the fine print, explained",
+    );
+    expect(editorial.parseStatus).toBe("ignored");
+
+    const confirmation = parse(
+      "Swapnanshu, here is your payment confirmation Your credit card payment was successful in 21 seconds Kotak Mahindra Bank •••• 7449 payment details amount paid ₹15,788.04 payment date May 22, 2026 credited to card May 22, 2026",
+      "CRED <protect@cred.club>",
+      "your credit card bill payment was successful",
+    );
+    expect(confirmation.parseStatus).toBe("parsed");
+    expect(confirmation.amountPaise).toBe(1578804);
+    expect(confirmation.direction).toBe("credit");
+    expect(confirmation.last4).toBe("7449");
+    expect(confirmation.isCardBillPayment).toBe(true);
+  });
+
+  test("Amazon Pay wallet spends and loads are parsed", () => {
+    const paid = parse(
+      "Hi swapnanshu, Thanks for using Amazon Pay Balance. Your payment was successful.",
+      "Amazon Pay India <no-reply@amazonpay.in>",
+      "Rs.28.00 was paid to Parmar",
+    );
+    expect(paid.parseStatus).toBe("parsed");
+    expect(paid.amountPaise).toBe(2800);
+    expect(paid.direction).toBe("debit");
+    expect(paid.merchantRaw).toBe("Parmar");
+    expect(paid.paymentMode).toBe("wallet");
+
+    const loaded = parse(
+      "Hi swapnanshu, Thanks for using Amazon Pay Balance. Your payment was successful.",
+      "Amazon Pay India <no-reply@amazonpay.in>",
+      "₹100.00 added to your Amazon Pay Wallet.",
+    );
+    expect(loaded.parseStatus).toBe("parsed");
+    expect(loaded.amountPaise).toBe(10000);
+    expect(loaded.direction).toBe("credit");
+  });
+
+  test("a card promotion is not a spend", () => {
+    const kotak = parse(
+      "Scan.Pay.Win! Upgrade to Kotak UPI Rupay Credit Card & earn 3 reward points* on every INR100 spent. Tap https://1.kotak.bank.in/KOTAKB/beuoGF *T&C apply",
+      "AX-KOTAKB-P",
+      "",
+    );
+    expect(kotak.parseStatus).toBe("ignored");
+    const indusind = parse(
+      "Greetings from IndusInd Bank !! Would like to Inform you that You Can Upgrade your Indusind Bank Credit Card to Indusind Bank Super Premium Indulge Credit Card. Reward Point Feature – Every Rs 100 Spent Give 1.5 Reward Point. T&C apply.",
+      "Manish Verma <ManishKumar.Verma@indusind.com>",
+      "Indusind Bank Indulge Visa Infinite_Upgrade Offer ( Super Premium Credit Card ) !!",
+    );
+    expect(indusind.parseStatus).toBe("ignored");
+  });
+});
+
 describe("scheduled and pre-debit notices", () => {
   test("RBL's scheduled debit is not a payment", () => {
     const parsed = parse(

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { cleanMerchant, parseAlert } from "../../src/lib/ingest/parse";
 import {
+  applyMerchantAlias,
   merchantQuality,
   merchantRuleKey,
   merchantTokens,
@@ -97,6 +98,14 @@ describe("pickBetterMerchant", () => {
   test("the shop's current name replaces the bank's old name", () => {
     expect(pickBetterMerchant("GROFERS", "BLINKIT")).toBe("BLINKIT");
     expect(pickBetterMerchant("BLINKIT", "GROFERS")).toBe("BLINKIT");
+  });
+
+  test("an alias rewrites a lone old name and keeps its case style", () => {
+    expect(applyMerchantAlias("GROFERS")).toBe("BLINKIT");
+    expect(applyMerchantAlias("Grofers")).toBe("Blinkit");
+    expect(applyMerchantAlias("grofers")).toBe("blinkit");
+    expect(applyMerchantAlias("BLINKIT")).toBe("BLINKIT");
+    expect(applyMerchantAlias(null)).toBeNull();
   });
 });
 

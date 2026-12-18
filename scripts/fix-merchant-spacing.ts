@@ -39,7 +39,7 @@ loadLocalEnv({ emulator: args.includes("--emulator") });
 const { adminDb } = await import("@/lib/firebase/admin");
 const { collections } = await import("@/lib/firestore/collections");
 const { auditWrite } = await import("@/lib/firestore/audit");
-const { merchantRuleKey, merchantTokens, normalizeMerchant, pickBetterMerchant } = await import(
+const { applyMerchantAlias, merchantRuleKey, merchantTokens, normalizeMerchant, pickBetterMerchant } = await import(
   "@/lib/merchant"
 );
 const { spaceGluedMerchant } = await import("@/lib/word-break");
@@ -60,7 +60,7 @@ interface Row extends Txn {
 
 interface Change {
   row: Row;
-  before: string;
+  before: string | null;
   /** null means the name was never a payee (a promo tail, "nil", a reference). */
   after: string | null;
   beforeNorm: string | null;
@@ -103,14 +103,17 @@ async function main() {
   const changes: Change[] = [];
 
   for (const row of rows) {
-    if (row.deletedAt || !row.merchantRaw) continue;
+    if (row.deletedAt) continue;
     // An alert-sourced row is re-read with the rules the parser uses now, so a
     // name the bank glued, cut short or never printed is corrected exactly as a
     // fresh alert would be. A row the owner typed is only respaced, never
-    // rewritten: the owner's spelling is a decision, not a parse.
-    let after = row.alertIds?.length
-      ? cleanMerchant(row.merchantRaw)
-      : spaceGluedMerchant(row.merchantRaw);
+    // rewritten: the owner's spelling is a decision, not a parse. A row that
+    // has no name yet can take the name its own alert carries.
+    let after = row.merchantRaw
+      ? row.alertIds?.length
+        ? cleanMerchant(row.merchantRaw)
+        : spaceGluedMerchant(row.merchantRaw)
+      : null;
 
     // Every channel that produced the row is a source. The SMS is often cut to
     // a fixed width while the mail names the shop in full, so the row keeps the
@@ -124,6 +127,11 @@ async function main() {
       row.merchantManual === true ||
       ((row.alertIds?.length ?? 0) === 0 && row.categorySource === "manual");
     if (!ownerNamed) {
+      const canonical = applyMerchantAlias(after);
+      if (canonical !== after) {
+        after = canonical;
+        upgraded = true;
+      }
       for (const id of row.alertIds ?? []) {
         const alert = alertsById.get(id);
         if (!alert) continue;
@@ -138,7 +146,7 @@ async function main() {
         if (!merchantsCompatible(normalizeMerchant(after), normalizeMerchant(parsed.merchantRaw))) {
           continue;
         }
-        const better = pickBetterMerchant(after, parsed.merchantRaw);
+        const better = applyMerchantAlias(pickBetterMerchant(after, parsed.merchantRaw));
         if (better !== after) {
           after = better;
           upgraded = true;

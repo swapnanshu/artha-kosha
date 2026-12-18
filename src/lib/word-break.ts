@@ -127,6 +127,7 @@ const WORDS = new Set<string>([
   // Shops and brands whose spelling is a real word too: keeping the whole
   // token scores higher than any split, so these never break apart.
   "swiggy", "zomato", "blinkit", "zepto", "bigbasket", "grofers",
+  "policybazaar", "paisabazaar",
   "dmart", "instamart", "amazon", "flipkart", "myntra", "ajio", "meesho",
   "nykaa", "purplle", "tata", "reliance", "croma", "decathlon", "ikea",
   "pantaloons", "lifestyle", "westside", "trends", "bata", "puma", "adidas",

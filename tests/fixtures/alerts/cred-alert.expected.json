@@ -5,15 +5,15 @@
   "expected": {
     "amountPaise": 400,
     "direction": "credit",
-    "merchantRaw": null,
+    "merchantRaw": "keep your spare money working",
     "last4": null,
     "paymentMode": "other",
     "referenceId": null,
     "occurredAt": null,
     "isCardBillPayment": false,
     "isSelfTransfer": false,
-    "parseStatus": "parsed",
-    "confidence": 0.9,
+    "parseStatus": "ignored",
+    "confidence": 0.05,
     "templateId": "cred",
     "templateVersion": 1
   }
